@@ -9,6 +9,26 @@ export interface Session {
 
 export const SUBJECTS = ["Physics", "Chemistry", "Mathematics", "Computer Science", "Bengali", "English"];
 
+export function restoreSessions(raw: string | null, includeSamples = true): Session[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((s): s is Session => typeof s === "object" && s !== null &&
+      typeof s.id === "string" && (includeSamples || !s.id.startsWith("sample-")) && typeof s.date === "string" && typeof s.subject === "string" &&
+      typeof s.minutes === "number" && typeof s.confidence === "number" && typeof s.notes === "string" &&
+      Object.keys(validateEntry({ ...s, minutes: String(s.minutes) }, toISO(new Date()))).length === 0);
+  } catch { return []; }
+}
+
+export function validDuration(minutes: number): boolean {
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440;
+}
+
+export function validGoal(hours: number): boolean {
+  return Number.isFinite(hours) && hours >= 0.5 && hours <= 168;
+}
+
 export function toISO(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -98,6 +118,7 @@ export interface Alert { id: string; kind: "inactive" | "goal" | "consistency" |
 
 export function buildAlerts(sessions: Session[], goalHours: number, today: string): Alert[] {
   const alerts: Alert[] = [];
+  if (!sessions.length) return alerts;
   for (const st of subjectStats(sessions)) {
     const gap = daysBetween(st.lastDate, today);
     if (gap >= 3)
