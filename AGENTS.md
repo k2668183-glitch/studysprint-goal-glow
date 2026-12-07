@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## StudySprint
+- All data lives in browser localStorage (keys studysprint.*); no backend or sign-in, per the user's brief.
+- Study rules (validation, weakest subject, alerts) live in src/lib/study.ts with tests in src/test/study.test.ts; keep UI free of rule logic.
