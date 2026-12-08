@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { validateEntry, weakestSubject, buildAlerts, restoreSessions, sampleSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, canRateFive, type Session } from "@/lib/study";
+import { validateEntry, weakestSubject, buildAlerts, restoreSessions, sampleSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, canRateFive, normalizeSubject, minutesBySubject, subjectStats, validGoalText, validDurationText, validateExam, restoreExam, studyStreak, type Session } from "@/lib/study";
 
 const today = "2026-12-07";
 const base = { date: today, subject: "Physics", minutes: "30", confidence: 3, notes: "" };
@@ -68,11 +68,12 @@ describe("fresh start and timer", () => {
     for (const value of [5, 15, 25, 45, 32]) expect(validDuration(value)).toBe(true);
     for (const value of [0, -5, 1.5, 4, 4.99, 1441]) expect(validDuration(value)).toBe(false);
   });
-  it("keeps weekly goals within 0.5 to 168 hours", () => {
-    expect(validGoal(0.5)).toBe(true);
-    expect(validGoal(168)).toBe(true);
+  it("keeps weekly goals within 1 to 100 hours", () => {
+    expect(validGoal(1)).toBe(true);
+    expect(validGoal(100)).toBe(true);
     expect(validGoal(0)).toBe(false);
-    expect(validGoal(169)).toBe(false);
+    expect(validGoal(0.5)).toBe(false);
+    expect(validGoal(100.1)).toBe(false);
   });
 });
 
@@ -80,7 +81,7 @@ describe("goal advice and confidence preparation", () => {
   it("warns for weekly targets at or below 5 hours without blocking them", () => {
     expect(validGoal(5)).toBe(true);
     expect(weeklyGoalWarning(5)).not.toBe("");
-    expect(weeklyGoalWarning(0.5)).not.toBe("");
+    expect(weeklyGoalWarning(1)).not.toBe("");
     expect(weeklyGoalWarning(5.01)).toBe("");
   });
   it("warns below 1 daily hour and recognizes 5 hours as strong", () => {
@@ -90,8 +91,9 @@ describe("goal advice and confidence preparation", () => {
     expect(dailyGoalAdvice(null)).toBe("");
     expect(validDailyGoal(0)).toBe(false);
     expect(validDailyGoal(0.5)).toBe(true);
-    expect(validDailyGoal(24)).toBe(true);
-    expect(validDailyGoal(24.1)).toBe(false);
+    expect(validDailyGoal(16)).toBe(true);
+    expect(validDailyGoal(16.1)).toBe(false);
+    expect(validDailyGoal(0.49)).toBe(false);
   });
   it("blocks confidence 5 below 30 session minutes and 60 subject minutes", () => {
     expect(canRateFive(29, "Physics", [])).toBe(false);
@@ -115,5 +117,75 @@ describe("goal advice and confidence preparation", () => {
     expect(buildAlerts([s({ minutes: 120 })], 2, today, 2).filter((a) => a.kind === "success")).toHaveLength(2);
     expect(buildAlerts([], 5, today, 2).find((a) => a.id === "daily")?.title).toContain("2.0");
     expect(buildAlerts(rows, 10, today, null).find((a) => a.id === "daily")?.title).toContain("optional");
+  });
+});
+
+describe("final polish protections", () => {
+  it("accepts only digit-only whole minutes from 1 to 720", () => {
+    for (const minutes of ["1", "720", "045"]) expect(validateEntry({ ...base, minutes }, today, [])).toEqual({});
+    for (const minutes of ["", " ", "0", "-1", "+9", "9.89", "9.893i", "e", "+", "-", "1e2", "0x10", "721", " 9", "9 ", "9\n"]) {
+      expect(validateEntry({ ...base, minutes }, today, []).minutes).toBe("Please enter a valid whole number of minutes between 1 and 720.");
+    }
+  });
+  it("limits daily totals to 1440 and excludes the saved entry on edit", () => {
+    const rows = [s({ id: "a", minutes: 720 }), s({ id: "b", minutes: 720 })];
+    expect(validateEntry({ ...base, minutes: "1" }, today, rows).minutes).toBeDefined();
+    expect(validateEntry({ ...base, minutes: "720" }, today, rows, "a")).toEqual({});
+    expect(validateEntry({ ...base, date: "2026-12-06", minutes: "720" }, today, rows)).toEqual({});
+    expect(validateEntry({ ...base, minutes: "720" }, today, [rows[0]].filter((row): row is Session => !!row))).toEqual({});
+    expect(validateEntry({ ...base, minutes: "2" }, today, [s({ minutes: 720 }), s({ minutes: 719 })]).minutes).toBeDefined();
+  });
+  it("normalizes subject casing and whitespace across every insight", () => {
+    expect(normalizeSubject("  pHYsics  ")).toBe("Physics");
+    expect(normalizeSubject("computer   SCIENCE")).toBe("Computer Science");
+    const rows = [s({ subject: "physics", minutes: 15 }), s({ subject: " Physics ", minutes: 45 })];
+    expect(minutesBySubject(rows)).toEqual([{ subject: "Physics", minutes: 60 }]);
+    expect(subjectStats(rows)).toHaveLength(1);
+    expect(restoreSessions(JSON.stringify(rows)).map((row) => row.subject)).toEqual(["Physics", "Physics"]);
+    expect(validateEntry({ ...base, subject: "x".repeat(41) }, today).subject).toBeDefined();
+    expect(validateEntry({ ...base, subject: "x".repeat(40) }, today)).toEqual({});
+  });
+  it("rejects blank, invalid and future local dates in add and edit validation", () => {
+    for (const date of ["", "2026-02-30", "2026-12-08"]) {
+      expect(validateEntry({ ...base, date }, today, []).date).toBeDefined();
+      expect(validateEntry({ ...base, date }, today, [s({ id: "edit" })], "edit").date).toBeDefined();
+    }
+  });
+  it("rejects invalid goal characters and enforces both exact ranges", () => {
+    for (const text of ["", " ", "+1", "-1", "1e1", "0x10", "1h", "1.", ".5", "1\n", "NaN", "Infinity"]) {
+      expect(validGoalText(text)).toBe(false);
+      expect(validGoalText(text, true)).toBe(false);
+    }
+    expect(validGoalText("1")).toBe(true);
+    expect(validGoalText("100")).toBe(true);
+    expect(validGoalText("100.01")).toBe(false);
+    expect(validGoalText("0.99")).toBe(false);
+    expect(validGoalText("0.5", true)).toBe(true);
+    expect(validGoalText("16", true)).toBe(true);
+    expect(validGoalText("16.01", true)).toBe(false);
+  });
+  it("protects timer text and the loggable maximum while retaining the five-minute minimum", () => {
+    expect(validDurationText("5")).toBe(true);
+    expect(validDurationText("720")).toBe(true);
+    for (const text of ["4", "721", "1e2", "+25", "25.0"]) expect(validDurationText(text)).toBe(false);
+  });
+  it("counts consecutive distinct study days, including an active streak from yesterday", () => {
+    expect(studyStreak([], today)).toBe(0);
+    const rows = [s({}), s({}), s({ date: "2026-12-06" }), s({ date: "2026-12-05" })];
+    expect(studyStreak(rows, today)).toBe(3);
+    expect(studyStreak(rows.filter((row) => row.date !== today), today)).toBe(2);
+    expect(studyStreak([s({ date: "2026-12-05" })], today)).toBe(0);
+  });
+  it("requires a named future exam and safely restores stored countdowns", () => {
+    expect(validateExam({ name: "Physics exam", date: "2026-12-08" }, today)).toEqual({});
+    expect(validateExam({ name: " ", date: today }, today)).toHaveProperty("name");
+    for (const date of ["", today, "2026-12-06", "2026-02-30"]) expect(validateExam({ name: "Exam", date }, today).date).toBeDefined();
+    expect(validateExam({ name: "x".repeat(81), date: "2026-12-08" }, today).name).toBeDefined();
+    expect(restoreExam('broken')).toBeNull();
+    expect(restoreExam('{"name":" Exam ","date":"2026-12-08"}')).toEqual({ name: "Exam", date: "2026-12-08" });
+  });
+  it("rejects corrupted stored minutes, duplicate ids and impossible daily totals", () => {
+    const rows = [s({ id: "a", minutes: 720 }), s({ id: "b", minutes: 720 }), s({ id: "c", minutes: 1 }), s({ id: "bad", minutes: 9.89 }), s({ id: "a", minutes: 20 })];
+    expect(restoreSessions(JSON.stringify(rows)).map((row) => row.id)).toEqual(["a", "b"]);
   });
 });

@@ -34,3 +34,5 @@ use the editor.
 - Study rules (validation, weakest subject, alerts) live in src/lib/study.ts with tests in src/test/study.test.ts; keep UI free of rule logic.
 - Keep tab panels mounted under one StudyApp state owner so timers, drafts, edits, and localStorage stay synchronized across views.
 - Confidence preparation totals include the proposed session once and exclude its saved version during edits; validate on submission as well as disabling the rating to prevent bypasses without discarding legacy stored sessions.
+- Validate numeric text and persisted records with shared Zod-backed study helpers, and canonicalize subject identity before aggregation so every entry path shares limits and charts cannot split casing variants.
+- Own optional exam state with the other persisted planner state and render its editor separately; this keeps reset and storage synchronized without mixing countdown rules into presentation.

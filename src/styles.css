@@ -169,3 +169,14 @@
   .field::-webkit-calendar-picker-indicator { filter: invert(0.8); }
 }
 @layer base { body { font-family: var(--font-sans); } html { overflow-x: hidden; } }
+
+.mobile-study-nav { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+html { scroll-padding-top: 6rem; scroll-padding-bottom: 6rem; }
+@media (max-width: 639px) {
+  .field { min-height: 44px; font-size: 16px; }
+  input[type="date"] { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+}

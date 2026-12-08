@@ -3,3 +3,9 @@
 - [x] Enforce 5-minute focus minimum and preparation-based confidence 5 guard.
 - [x] Put dynamic Smart Alerts at the dashboard top, including empty states.
 - [x] Verify rules, session edit/delete, persistence, and mobile/desktop flows.
+
+## Final polish
+- [x] Strict session and goal validation, normalized subjects, and daily cap protection.
+- [x] Mobile bottom navigation, touch controls, and zero-overflow checks.
+- [x] Persisted optional exam countdown, study streak, and complete reset.
+- [x] Test core flows, bonus features, persistence, and live recalculation.

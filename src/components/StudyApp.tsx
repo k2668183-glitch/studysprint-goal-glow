@@ -2,15 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   SUBJECTS, addDays, buildAlerts, inLast7, minutesBySubject, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
-  restoreSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session,
+  restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session, type Exam,
 } from "@/lib/study";
 
+import { ExamCountdown } from "@/components/ExamCountdown";
 import { Button } from "@/components/ui/button";
-import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil } from "lucide-react";
+import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, Flame } from "lucide-react";
 
 const KEY = "studysprint.sessions.v1";
 const GOAL_KEY = "studysprint.goal.v1";
 const DAILY_KEY = "studysprint.daily-goal.v1";
+const EXAM_KEY = "studysprint.exam.v1";
 const FRESH_KEY = "studysprint.fresh-start.v1";
 const COLORS = ["var(--teal)", "var(--orange)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const fmtH = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
@@ -22,6 +24,9 @@ export function StudyApp() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [goal, setGoal] = useState(10);
   const [dailyGoal, setDailyGoal] = useState<number | null>(null);
+  const [exam, setExam] = useState<Exam | null>(null);
+  const [storageError, setStorageError] = useState("");
+  const [today, setToday] = useState(toISO(new Date()));
   const [view, setView] = useState<View>("dashboard");
   const [subject, setSubject] = useState("");
   const [prefillMin, setPrefill] = useState<{ minutes: number; subject: string; version: number } | null>(null);
@@ -29,22 +34,30 @@ export function StudyApp() {
   const [clearConfirm, setClearConfirm] = useState(false);
   const [timerVersion, setTimerVersion] = useState(0);
   const [notice, setNotice] = useState("");
-  const today = toISO(new Date());
+  useEffect(() => { const timer = setInterval(() => setToday(toISO(new Date())), 1000); return () => clearInterval(timer); }, []);
 
   useEffect(() => {
     try {
       setSessions(restoreSessions(localStorage.getItem(KEY), localStorage.getItem(FRESH_KEY) === "true"));
       localStorage.setItem(FRESH_KEY, "true");
-      const g = Number(localStorage.getItem(GOAL_KEY));
-      if (validGoal(g)) setGoal(g);
-      const daily = Number(localStorage.getItem(DAILY_KEY));
-      if (validDailyGoal(daily)) setDailyGoal(daily);
-    } catch { setSessions([]); }
+      const g = localStorage.getItem(GOAL_KEY) ?? "";
+      if (validGoalText(g)) setGoal(Number(g));
+      const daily = localStorage.getItem(DAILY_KEY) ?? "";
+      if (validGoalText(daily, true)) setDailyGoal(Number(daily));
+      setExam(restoreExam(localStorage.getItem(EXAM_KEY)));
+    } catch { setStorageError("Browser storage is unavailable. Changes may not survive closing this page."); }
     setReady(true);
   }, []);
-  useEffect(() => { if (ready) localStorage.setItem(KEY, JSON.stringify(sessions)); }, [sessions, ready]);
-  useEffect(() => { if (ready) localStorage.setItem(GOAL_KEY, String(goal)); }, [goal, ready]);
-  useEffect(() => { if (ready) { if (dailyGoal === null) localStorage.removeItem(DAILY_KEY); else localStorage.setItem(DAILY_KEY, String(dailyGoal)); } }, [dailyGoal, ready]);
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      localStorage.setItem(KEY, JSON.stringify(sessions));
+      localStorage.setItem(GOAL_KEY, String(goal));
+      if (dailyGoal === null) localStorage.removeItem(DAILY_KEY); else localStorage.setItem(DAILY_KEY, String(dailyGoal));
+      if (exam === null) localStorage.removeItem(EXAM_KEY); else localStorage.setItem(EXAM_KEY, JSON.stringify(exam));
+      setStorageError("");
+    } catch { setStorageError("Your changes could not be saved in this browser. Free some storage or allow browser storage and try again."); }
+  }, [sessions, goal, dailyGoal, exam, ready]);
   const sorted = useMemo(() => [...sessions].sort((a, b) => (b.date === a.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date))), [sessions]);
   const alerts = useMemo(() => buildAlerts(sorted, goal, today, dailyGoal), [sorted, goal, today, dailyGoal]);
   const subjects = useMemo(() => [...new Set([...SUBJECTS, ...sessions.map((s) => s.subject)])], [sessions]);
@@ -61,25 +74,26 @@ export function StudyApp() {
   };
   if (!ready) return <div className="min-h-screen bg-background" />;
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-screen overflow-x-hidden bg-background pb-24 text-foreground sm:pb-0">
       <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur">
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 sm:flex sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><BookOpen size={21} /></div>
             <div className="min-w-0"><h1 className="truncate font-display text-xl font-bold">StudySprint</h1><p className="text-xs text-muted-foreground">Smart Study Planner</p></div>
           </div>
-          <span className="shrink-0 text-xs text-muted-foreground">{new Date().toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{new Date().toLocaleDateString("en", { day: "numeric", month: "short" })}</span>
         </div>
-        <div role="tablist" aria-label="Study planner" className="mx-auto grid max-w-5xl grid-cols-3 gap-1 px-4 pb-3">
+        <div role="tablist" aria-label="Study planner" className="mx-auto hidden max-w-5xl grid-cols-3 gap-1 px-4 pb-3 sm:grid">
           {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }] as const).map(({id, label, Icon}) => (
-            <Button key={id} id={`tab-${id}`} role="tab" aria-selected={view === id} aria-controls={`panel-${id}`} variant={view === id ? "secondary" : "ghost"} className={`h-11 min-w-0 gap-1.5 px-1 text-xs sm:text-sm ${view === id ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); }}><Icon />{label}</Button>
+            <Button key={id} id={`tab-${id}`} role="tab" aria-selected={view === id} aria-controls={`panel-${id}`} variant={view === id ? "secondary" : "ghost"} className={`h-11 min-w-0 gap-1.5 px-1 text-xs sm:text-sm ${view === id ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon />{label}</Button>
           ))}
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-5 sm:py-8">
+        {storageError && <p role="alert" className="mb-4 text-sm text-destructive">{storageError}</p>}
         <section hidden={view !== "dashboard"} role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" className="space-y-5">
           <section aria-labelledby="smart-alerts-title" className="border-b border-border pb-5"><h2 id="smart-alerts-title" className="mb-3 font-display text-xl font-semibold">Smart Alerts</h2><Alerts alerts={alerts} /></section>
-          <div><h2 className="font-display text-2xl font-semibold">Your study overview</h2><p className="mt-1 text-sm text-muted-foreground">A little progress, every day.</p></div>
+          <div className="space-y-3"><h2 className="font-display text-2xl font-semibold">Your study overview</h2><div className="inline-flex items-center gap-2 rounded-md bg-orange/10 px-3 py-2 text-sm font-medium text-orange"><Flame className="h-4 w-4 shrink-0" /><span>Study streak · {studyStreak(sessions, today)} {studyStreak(sessions, today) === 1 ? "day" : "days"}</span></div></div>
           {!sessions.length && <div className="border-b border-border py-5 text-center">
             <BookOpen className="mx-auto mb-3 h-9 w-9 text-primary" />
             <h3 className="font-display text-xl font-semibold">A fresh start.</h3><p className="mt-2 text-sm text-muted-foreground">No sessions yet. Your first one starts here.</p>
@@ -88,36 +102,39 @@ export function StudyApp() {
               <Button variant="outline" onClick={() => { openLog(); setTimeout(() => document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }), 50); }}><Play />Focus Timer</Button>
             </div>
           </div>}
-          <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} />
+          <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} exam={exam} setExam={setExam} />
         </section>
         <section hidden={view !== "log"} role="tabpanel" id="panel-log" aria-labelledby="tab-log" className="space-y-5">
           <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">What are you studying today?</p></div>
           <div className="border-b border-border pb-5">
             <label htmlFor="study-subject" className="lbl">Subject</label>
-            <input id="study-subject" list="subject-list" maxLength={40} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <input id="study-subject" list="subject-list" maxLength={40} onBlur={() => setSubject(normalizeSubject(subject))} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={subject} onChange={(e) => setSubject(e.target.value)} />
             <datalist id="subject-list">{subjects.map((s) => <option key={s} value={s} />)}</datalist>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{SUBJECTS.map((s) => <Button key={s} variant={subject === s ? "secondary" : "outline"} aria-pressed={subject === s} onClick={() => setSubject(s)} className={`h-10 px-2 text-xs ${subject === s ? "border border-primary text-primary" : "text-muted-foreground"}`}>{s}</Button>)}</div>
           </div>
           {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
           <div className="grid items-start gap-6 md:grid-cols-2">
             <FocusTimer key={timerVersion} subject={subject} onLog={handoff} />
-            <EntryForm key={editing?.id ?? `new-${prefillMin?.version ?? 0}`} today={today} sessions={sessions} subject={subject} editing={editing} prefill={prefillMin} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
+            <EntryForm key={`${timerVersion}-${editing?.id ?? `new-${prefillMin?.version ?? 0}`}`} today={today} sessions={sessions} subject={subject} editing={editing} prefill={prefillMin} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
           </div>
         </section>
         <section hidden={view !== "history"} role="tabpanel" id="panel-history" aria-labelledby="tab-history" className="space-y-5">
           <div><h2 className="font-display text-2xl font-semibold">Your sessions</h2><p className="mt-1 text-sm text-muted-foreground">Every session counts.</p></div>
-          <History sessions={sorted} subjects={subjects} onEdit={(s) => { setEditing(s); setSubject(s.subject); setPrefill(null); openLog(); }} onDelete={(id) => setSessions((p) => p.filter((s) => s.id !== id))} />
+          <History key={timerVersion} sessions={sorted} subjects={subjects} onEdit={(s) => { setEditing(s); setSubject(s.subject); setPrefill(null); openLog(); }} onDelete={(id) => setSessions((p) => p.filter((s) => s.id !== id))} />
           {!sessions.length && <Button onClick={openLog}><Plus />Log your first session</Button>}
         </section>
         <div className="mt-8 border-t border-border pt-4">
           <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => { setSessions((prev) => [...prev, ...sampleSessions(today).filter((s) => !prev.some((p) => p.id === s.id))]); setNotice("Sample data loaded."); }}><FlaskConical />Load Sample Data</Button>
+            <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => { setSessions((prev) => { const next = [...prev]; for (const sample of sampleSessions(today)) { if (!next.some((p) => p.id === sample.id) && !Object.keys(validateEntry({ ...sample, minutes: String(sample.minutes) }, today, next)).length) next.push(sample); } return next; }); setNotice("Sample data loaded."); }}><FlaskConical />Load Sample Data</Button>
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setClearConfirm(true)}><Trash2 />Clear All Data</Button>
           </div>
-          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="mt-3 rounded-lg border border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions and reset your goals?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setDailyGoal(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
+          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="mt-3 rounded-lg border border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions, goals, and your exam?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setDailyGoal(null); setExam(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
           <p className="mt-4 text-center text-xs text-muted-foreground">Your data stays in this browser.</p>
         </div>
       </main>
+      <nav aria-label="Mobile study planner" className="mobile-study-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-border bg-background/95 px-2 pt-2 backdrop-blur sm:hidden">
+        {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }] as const).map(({ id, label, Icon }) => <Button key={id} aria-current={view === id ? "page" : undefined} aria-controls={`panel-${id}`} variant="ghost" className={`h-14 min-w-0 flex-col gap-1 px-1 text-xs ${view === id ? "bg-secondary text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon className="h-5 w-5 shrink-0" />{label}</Button>)}
+      </nav>
     </div>
   );
 }
@@ -153,7 +170,7 @@ function Alerts({ alerts }: { alerts: ReturnType<typeof buildAlerts> }) {
   );
 }
 
-function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string }) {
+function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, exam, setExam }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string; exam: Exam | null; setExam: (exam: Exam | null) => void }) {
   const [range, setRange] = useState<"today" | "week">("week");
   const week = sessions.filter((s) => inLast7(s.date, today));
   const weekMin = week.reduce((a, s) => a + s.minutes, 0);
@@ -161,8 +178,8 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
   const scoped = range === "today" ? sessions.filter((s) => s.date === today) : week;
   const scopedMin = scoped.reduce((a, s) => a + s.minutes, 0);
   const bars = range === "week"
-    ? Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { label: new Date(d + "T00:00").toLocaleDateString(undefined, { weekday: "short" }), minutes: week.filter((s) => s.date === d).reduce((a, s) => a + s.minutes, 0) }; })
-    : scoped.map((s) => ({ label: s.subject.split(" ")[0] ?? s.subject, minutes: s.minutes }));
+    ? Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { label: new Date(d + "T00:00").toLocaleDateString("en", { weekday: "short" }), minutes: week.filter((s) => s.date === d).reduce((a, s) => a + s.minutes, 0) }; })
+    : minutesBySubject(scoped).map((s) => ({ label: s.subject.length > 12 ? `${s.subject.slice(0, 11)}…` : s.subject, minutes: s.minutes }));
   const bySub = minutesBySubject(scoped);
   const weak = weakestSubject(sessions);
   const weakStat = weak ? subjectStats(sessions).length : 0;
@@ -170,10 +187,10 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
   useEffect(() => setGoalText(String(goal)), [goal]);
   const [dailyText, setDailyText] = useState(dailyGoal === null ? "" : String(dailyGoal));
   useEffect(() => setDailyText(dailyGoal === null ? "" : String(dailyGoal)), [dailyGoal]);
-  const dailyErr = dailyText.trim() && !validDailyGoal(Number(dailyText)) ? "Enter more than 0 and up to 24 hours, or leave blank." : "";
+  const dailyErr = dailyText !== "" && !validGoalText(dailyText, true) ? "Enter a valid number between 0.5 and 16 hours, or leave blank." : "";
   const dayMin = sessions.filter((s) => s.date === today).reduce((total, s) => total + s.minutes, 0);
   const dailyPct = dailyGoal === null ? 0 : Math.min(100, dayMin / (dailyGoal * 60) * 100);
-  const goalErr = !validGoal(Number(goalText)) ? "Enter 0.5–168 hours." : "";
+  const goalErr = !validGoalText(goalText) ? "Enter a valid number between 1 and 100 hours." : "";
 
   return (
     <div className="grid gap-5 md:grid-cols-2">
@@ -183,10 +200,10 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
           <div className="h-full rounded-full bg-linear-to-r from-teal to-orange transition-all" style={{ width: `${pct}%` }} />
         </div>
         <p className="mt-2 text-xs text-muted-foreground">{Math.round(pct)}% complete</p>
-        <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!goalErr) setGoal(Number(goalText)); }}>
+        <form noValidate className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); if (!goalErr) setGoal(Number(goalText)); }}>
           <label className="sr-only" htmlFor="goal">Weekly goal (hours)</label>
-          <input id="goal" type="number" min={0.5} max={168} required step="any" value={goalText} onChange={(e) => setGoalText(e.target.value)} className="field min-w-0 flex-1" />
-          <Button variant="ghost" disabled={!!goalErr} className="btn-primary shrink-0">Set goal</Button>
+          <input id="goal" type="text" inputMode="decimal" maxLength={12} aria-invalid={!!goalErr} value={goalText} onChange={(e) => setGoalText(e.target.value)} className="field min-w-0 flex-1" />
+          <Button variant="ghost" disabled={!!goalErr} className="btn-primary h-11 w-full shrink-0">Set goal</Button>
         </form>
         {goalErr && <p className="mt-1 text-xs text-destructive">{goalErr}</p>}
         {weeklyGoalWarning(goal) && <p role="status" className="mt-3 text-sm text-orange">{weeklyGoalWarning(goal)}</p>}
@@ -196,14 +213,15 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
         <p className="font-display text-4xl font-bold">{(dayMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground">{dailyGoal === null ? " h today" : ` / ${dailyGoal} h`}</span></p>
         <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(dailyPct)} aria-valuemin={0} aria-valuemax={100} aria-label="Daily goal progress"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${dailyPct}%` }} /></div>
         <p className="mt-2 text-xs text-muted-foreground">{dailyGoal === null ? "No daily target set" : `${Math.round(dailyPct)}% complete today`}</p>
-        <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!dailyErr) setDailyGoal(dailyText.trim() ? Number(dailyText) : null); }}>
-          <label className="sr-only" htmlFor="daily-goal">Daily goal (hours)</label><input id="daily-goal" type="number" max={24} step="any" placeholder="Optional hours" value={dailyText} onChange={(e) => setDailyText(e.target.value)} className="field min-w-0 flex-1" />
-          <Button variant="ghost" disabled={!!dailyErr} className="btn-primary shrink-0">Set daily goal</Button>
+        <form noValidate className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); if (!dailyErr) setDailyGoal(dailyText.trim() ? Number(dailyText) : null); }}>
+          <label className="sr-only" htmlFor="daily-goal">Daily goal (hours)</label><input id="daily-goal" type="text" inputMode="decimal" maxLength={12} aria-invalid={!!dailyErr} placeholder="Optional hours" value={dailyText} onChange={(e) => setDailyText(e.target.value)} className="field min-w-0 flex-1" />
+          <Button variant="ghost" disabled={!!dailyErr} className="btn-primary h-11 w-full shrink-0">Set daily goal</Button>
         </form>
         {dailyGoal !== null && <Button type="button" variant="ghost" size="sm" className="mt-2 text-muted-foreground" onClick={() => setDailyGoal(null)}>Remove daily goal</Button>}
         {dailyErr && <p className="mt-1 text-xs text-destructive">{dailyErr}</p>}
         {dailyGoalAdvice(dailyGoal) && <p role="status" className="mt-3 text-sm text-orange">{dailyGoalAdvice(dailyGoal)}</p>}
       </Card>
+      <ExamCountdown exam={exam} today={today} onChange={setExam} />
       <Card title="Weakest subject">
         {weak ? (
           <>
@@ -228,7 +246,7 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
           <p className="mb-3 text-sm text-muted-foreground">Total <span className="font-display text-xl font-bold text-foreground">{fmtH(scopedMin)}</span></p>
           {scoped.length === 0 ? <p className="py-10 text-center text-sm text-muted-foreground">No study logged {range === "today" ? "today" : "this week"} yet.</p> : (
             <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <div className="h-56">
+              <div className="h-56 min-w-0">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={bars} margin={{ left: -20, right: 4, top: 4 }}>
                     <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
@@ -238,7 +256,7 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="grid grid-cols-[120px_minmax(0,1fr)] items-center gap-3">
+              <div className="grid min-w-0 grid-cols-[96px_minmax(0,1fr)] items-center gap-3">
                 <div className="h-32">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -250,9 +268,9 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: 
                 </div>
                 <ul className="min-w-0 space-y-1.5 text-xs">
                   {bySub.map((b, i) => (
-                    <li key={b.subject} className="grid grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-2">
+                    <li key={b.subject} className="grid min-w-0 grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLORS[i % COLORS.length] }} />
-                      <span className="truncate">{b.subject}</span>
+                      <span className="break-words">{b.subject}</span>
                       <span className="text-muted-foreground">{fmtH(b.minutes)}</span>
                     </li>
                   ))}
@@ -279,10 +297,11 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    setSaved(false);
     const errs = validateEntry({ date, subject, minutes, confidence, notes }, today, sessions, editing?.id);
     setErrors(errs);
     if (Object.keys(errs).length) return;
-    onSave({ id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: subject.trim(), minutes: Number(minutes), confidence, notes: notes.trim() });
+    onSave({ id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: normalizeSubject(subject), minutes: Number(minutes), confidence, notes: notes.trim() });
     if (!editing) { setMinutes(""); setConfidence(0); setNotes(""); setSaved(true); setTimeout(() => setSaved(false), 2000); }
   };
   const err = (k: keyof EntryErrors) => errors[k] && <p className="mt-1 text-xs text-destructive">{errors[k]}</p>;
@@ -298,7 +317,7 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
         <div className="min-w-0"><p className="lbl">Subject</p><p className="break-words text-sm font-medium">{subject.trim() || "No subject selected"}</p>{err("subject")}</div>
         <div>
           <label htmlFor="f-min" className="lbl">Minutes studied</label>
-          <input id="f-min" type="number" inputMode="numeric" min={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
+          <input id="f-min" type="text" inputMode="numeric" maxLength={16} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
           {err("minutes")}
         </div>
         <div>
@@ -313,7 +332,7 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
         </div>
         <div>
           <label htmlFor="f-notes" className="lbl">Notes <span className="text-muted-foreground">(optional)</span></label>
-          <textarea id="f-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="field w-full resize-none" />
+          <textarea id="f-notes" rows={2} maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} className="field w-full resize-none" />
           {err("notes")}
         </div>
         <Button variant="ghost" type="submit" className="btn-primary h-11 w-full py-2.5">{editing ? "Save changes" : "Add session"}</Button>
@@ -342,7 +361,7 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
   return (
     <Card title="History" right={<span className="text-xs text-muted-foreground">{list.length} of {sessions.length}</span>}>
       <div className="mb-4 grid gap-2 sm:grid-cols-2">
-        <input aria-label="Search subject or notes" placeholder="Search subject or notes…" value={q} onChange={(e) => setQ(e.target.value)} className="field sm:col-span-2" />
+        <input aria-label="Search subject or notes" maxLength={300} placeholder="Search subject or notes…" value={q} onChange={(e) => setQ(e.target.value)} className="field sm:col-span-2" />
         <select aria-label="Filter by subject" value={sub} onChange={(e) => setSub(e.target.value)} className="field sm:col-span-2">
           <option value="all">All subjects</option>
           {subjects.map((s) => <option key={s} value={s}>{s}</option>)}
@@ -361,7 +380,7 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
                   <p className="truncate font-medium">{s.subject}</p>
                   <span className="shrink-0 rounded bg-orange/15 px-1.5 text-xs text-orange">★{s.confidence}</span>
                 </div>
-                <p className="text-xs text-muted-foreground">{new Date(s.date + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} · <span className="text-teal">{fmtH(s.minutes)}</span></p>
+                <p className="text-xs text-muted-foreground">{new Date(s.date + "T00:00").toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" })} · <span className="text-teal">{fmtH(s.minutes)}</span></p>
                 {s.notes && <p className="mt-0.5 truncate text-xs text-muted-foreground">{s.notes}</p>}
               </div>
               {confirm === s.id ? (
@@ -371,8 +390,8 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
                 </div>
               ) : (
                 <div className="flex shrink-0 gap-1">
-                  <Button variant="ghost" aria-label={`Edit ${s.subject} session`} onClick={() => { onEdit(s); document.getElementById("entry-form")?.scrollIntoView({ behavior: "smooth" }); }} title="Edit session" className="h-9 w-9 p-0 text-muted-foreground hover:text-primary"><Pencil /></Button>
-                  <Button variant="ghost" aria-label={`Delete ${s.subject} session`} onClick={() => setConfirm(s.id)} title="Delete session" className="h-9 w-9 p-0 text-muted-foreground hover:text-destructive"><Trash2 /></Button>
+                  <Button variant="ghost" aria-label={`Edit ${s.subject} session`} onClick={() => { onEdit(s); document.getElementById("entry-form")?.scrollIntoView({ behavior: "smooth" }); }} title="Edit session" className="h-11 w-11 p-0 text-muted-foreground hover:text-primary"><Pencil /></Button>
+                  <Button variant="ghost" aria-label={`Delete ${s.subject} session`} onClick={() => setConfirm(s.id)} title="Delete session" className="h-11 w-11 p-0 text-muted-foreground hover:text-destructive"><Trash2 /></Button>
                 </div>
               )}
             </li>
@@ -406,11 +425,11 @@ function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, 
   const reset = () => { setRunning(false); setLeft(length * 60); setActiveSubject(""); setCompleted(false); };
   const configure = (text: string) => {
     setDuration(text);
-    if (validDuration(Number(text))) { setLength(Number(text)); setLeft(Number(text) * 60); setActiveSubject(""); setCompleted(false); }
+    if (validDurationText(text)) { setLength(Number(text)); setLeft(Number(text) * 60); setActiveSubject(""); setCompleted(false); }
   };
   const start = () => {
-    if (!validDuration(Number(duration)) || (!activeSubject && !subject.trim()) || left <= 0) return;
-    if (!activeSubject) setActiveSubject(subject.trim());
+    if (!validDurationText(duration) || (!activeSubject && (!subject.trim() || subject.trim().length > 40)) || left <= 0) return;
+    if (!activeSubject) setActiveSubject(normalizeSubject(subject));
     endRef.current = Date.now() + left * 1000;
     setRunning(true);
   };
@@ -424,14 +443,14 @@ function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, 
         {[15, 25, 45].map((m) => <Button key={m} size="sm" variant={duration === String(m) ? "secondary" : "ghost"} disabled={locked} aria-pressed={duration === String(m)} onClick={() => configure(String(m))}>{m}m</Button>)}
         <Button size="sm" variant={!["15", "25", "45"].includes(duration) ? "secondary" : "ghost"} disabled={locked} onClick={() => { configure(""); setTimeout(() => document.getElementById("custom-minutes")?.focus(), 0); }}>Custom</Button>
       </div>
-      {!["15", "25", "45"].includes(duration) && <div className="mb-4"><label htmlFor="custom-minutes" className="lbl">Duration (minutes)</label><input id="custom-minutes" type="number" min={5} max={1440} step={1} className="field w-full" value={duration} disabled={locked} onChange={(e) => configure(e.target.value)} />{!validDuration(Number(duration)) && <p className="mt-1 text-xs text-destructive">{Number(duration) < 5 ? TIMER_ADVICE : "Enter 5–1440 whole minutes."}</p>}</div>}
+      {!["15", "25", "45"].includes(duration) && <div className="mb-4"><label htmlFor="custom-minutes" className="lbl">Duration (minutes)</label><input id="custom-minutes" type="text" inputMode="numeric" maxLength={16} className="field w-full" value={duration} disabled={locked} onChange={(e) => configure(e.target.value)} />{!validDurationText(duration) && <p className="mt-1 text-xs text-destructive">{Number(duration) < 5 ? TIMER_ADVICE : "Enter 5–720 whole minutes."}</p>}</div>}
       <div className="flex flex-col items-center">
         <div className="relative h-44 w-44">
           <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true"><circle cx="60" cy="60" r={R} fill="none" stroke="var(--secondary)" strokeWidth="5" /><circle cx="60" cy="60" r={R} fill="none" stroke="var(--teal)" strokeWidth="5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (left / (length * 60))} /></svg>
           <div role="timer" aria-label="Time remaining" className="absolute inset-0 flex flex-col items-center justify-center"><span className="font-display text-4xl font-semibold tabular-nums">{String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}</span><span className="mt-1 text-xs text-muted-foreground">{completed ? "Complete" : running ? "Focusing" : left < length * 60 ? "Paused" : "Ready when you are"}</span></div>
         </div>
         <div className="mt-4 grid w-full grid-cols-2 gap-2">
-          <Button className="h-11" onClick={() => running ? setRunning(false) : start()} disabled={left === 0 || !validDuration(Number(duration)) || (!activeSubject && !subject.trim())}>{running ? <Pause /> : <Play />}{running ? "Pause" : left < length * 60 ? "Resume" : "Start"}</Button>
+          <Button className="h-11" onClick={() => running ? setRunning(false) : start()} disabled={left === 0 || !validDurationText(duration) || (!activeSubject && (!subject.trim() || subject.trim().length > 40))}>{running ? <Pause /> : <Play />}{running ? "Pause" : left < length * 60 ? "Resume" : "Start"}</Button>
           <Button className="h-11" variant="outline" onClick={reset}><RotateCcw />Reset</Button>
         </div>
         <Button variant="ghost" disabled={elapsedMin < 1 || completed} onClick={() => { setRunning(false); onLog(elapsedMin, activeSubject); reset(); }} className="mt-2 h-11 w-full text-orange"><Plus />Log completed time{elapsedMin >= 1 ? ` (${elapsedMin} min)` : ""}</Button>
