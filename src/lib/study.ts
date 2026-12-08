@@ -22,11 +22,35 @@ export function restoreSessions(raw: string | null, includeSamples = true): Sess
 }
 
 export function validDuration(minutes: number): boolean {
-  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440;
+  return Number.isInteger(minutes) && minutes >= 5 && minutes <= 1440;
 }
 
 export function validGoal(hours: number): boolean {
   return Number.isFinite(hours) && hours >= 0.5 && hours <= 168;
+}
+
+export const WEEKLY_WARNING = "Warning: 5 hours or less per week is too low for meaningful progress. Consider setting a higher weekly target (e.g., 10+ hours).";
+export const TIMER_ADVICE = "Minimum 5 minutes required. Less than 5 minutes is too short for deep focus—only quick revision is possible. Set at least 5 to 25 minutes for a productive session.";
+export const CONFIDENCE_ADVICE = "Confidence 5 requires solid preparation (at least 30+ mins in this session or 60+ mins total in this subject).";
+
+export function weeklyGoalWarning(hours: number): string {
+  return validGoal(hours) && hours <= 5 ? WEEKLY_WARNING : "";
+}
+
+export function validDailyGoal(hours: number): boolean {
+  return Number.isFinite(hours) && hours > 0 && hours <= 24;
+}
+
+export function dailyGoalAdvice(hours: number | null): string {
+  if (hours === null || !validDailyGoal(hours)) return "";
+  return hours < 1 ? "Warning: Under 1 hour per day is a low daily target. Consider at least 1 hour for steady progress." : hours >= 5 ? "5 hours/day or more is a strong daily target. Take regular breaks." : "";
+}
+
+// Include the proposed session once; edits replace the saved session rather than double-counting it.
+export function canRateFive(minutes: number, subject: string, sessions: Session[], editingId?: string): boolean {
+  const previous = sessions.filter((s) => s.id !== editingId && s.subject.trim().toLowerCase() === subject.trim().toLowerCase())
+    .reduce((total, s) => total + s.minutes, 0);
+  return minutes >= 30 || previous + Math.max(0, minutes) >= 60;
 }
 
 export function toISO(d: Date): string {
@@ -60,7 +84,7 @@ export function daysBetween(a: string, b: string): number {
 export interface EntryInput { date: string; subject: string; minutes: string; confidence: number; notes: string }
 export type EntryErrors = Partial<Record<"date" | "subject" | "minutes" | "confidence" | "notes", string>>;
 
-export function validateEntry(input: EntryInput, today: string): EntryErrors {
+export function validateEntry(input: EntryInput, today: string, sessions?: Session[], editingId?: string): EntryErrors {
   const e: EntryErrors = {};
   if (!input.date) e.date = "Date is required.";
   else if (!parseISO(input.date)) e.date = "That date doesn't exist.";
@@ -77,6 +101,8 @@ export function validateEntry(input: EntryInput, today: string): EntryErrors {
   else if (n > 1440) e.minutes = "That's more than a day — max 1440.";
   if (!Number.isInteger(input.confidence) || input.confidence < 1 || input.confidence > 5)
     e.confidence = "Pick a confidence from 1 to 5.";
+  else if (input.confidence === 5 && sessions && !canRateFive(n, subj, sessions, editingId))
+    e.confidence = CONFIDENCE_ADVICE;
   if (input.notes.length > 300) e.notes = "Notes must be under 300 characters.";
   return e;
 }
@@ -116,21 +142,27 @@ export function weakestSubject(sessions: Session[]): SubjectStat | null {
 
 export interface Alert { id: string; kind: "inactive" | "goal" | "consistency" | "success"; title: string; body: string }
 
-export function buildAlerts(sessions: Session[], goalHours: number, today: string): Alert[] {
+export function buildAlerts(sessions: Session[], goalHours: number, today: string, dailyHours: number | null = null): Alert[] {
   const alerts: Alert[] = [];
-  if (!sessions.length) return alerts;
-  for (const st of subjectStats(sessions)) {
-    const gap = daysBetween(st.lastDate, today);
-    if (gap >= 3)
-      alerts.push({ id: `in-${st.subject}`, kind: "inactive", title: `${st.subject} needs revision`, body: `Not studied for ${gap} days. Squeeze in a quick review session.` });
-  }
   const weekMin = sessions.filter((s) => inLast7(s.date, today)).reduce((a, s) => a + s.minutes, 0);
   const remaining = goalHours * 60 - weekMin;
   if (goalHours > 0) {
     if (remaining > 0)
-      alerts.push({ id: "goal", kind: "goal", title: `${(remaining / 60).toFixed(1)} h left for your weekly goal`, body: `You've done ${(weekMin / 60).toFixed(1)} of ${goalHours} h in the last 7 days.` });
+      alerts.push({ id: "goal", kind: "goal", title: `You are ${(remaining / 60).toFixed(1)} hours short of this week's target`, body: `You've done ${(weekMin / 60).toFixed(1)} of ${goalHours} h in the last 7 days.` });
     else alerts.push({ id: "goal", kind: "success", title: "Weekly goal reached 🎉", body: `${(weekMin / 60).toFixed(1)} h in the last 7 days. Great consistency!` });
   }
+  const dayMin = sessions.filter((s) => s.date === today).reduce((total, s) => total + s.minutes, 0);
+  if (dailyHours === null) alerts.push({ id: "daily", kind: "goal", title: "Set today's optional daily target", body: `You've studied ${(dayMin / 60).toFixed(1)} hours today. Add a daily goal to track today's remaining hours.` });
+  else {
+    const dayRemaining = dailyHours * 60 - dayMin;
+    alerts.push({ id: "daily", kind: dayRemaining > 0 ? "goal" : "success", title: dayRemaining > 0 ? `You are ${(dayRemaining / 60).toFixed(1)} hours short of today's target` : "Today's daily goal reached", body: `You've done ${(dayMin / 60).toFixed(1)} of ${dailyHours} h today.` });
+  }
+  const inactive = subjectStats(sessions).filter((st) => daysBetween(st.lastDate, today) >= 3);
+  for (const st of inactive) {
+    const gap = daysBetween(st.lastDate, today);
+    alerts.push({ id: `in-${st.subject}`, kind: "inactive", title: `${st.subject} needs revision`, body: `You haven't studied ${st.subject} for ${gap} days. Time to revise it!` });
+  }
+  if (!inactive.length) alerts.push({ id: "starter", kind: "goal", title: sessions.length ? "Keep your subjects fresh" : "Start your first study session", body: sessions.length ? "No logged subjects have been inactive for 3+ days. Keep revising regularly." : "Choose a subject and log a session or start the Focus Timer." });
   const seen = new Set<string>();
   for (const s of sessions) {
     if (s.confidence >= 4 && s.minutes < 20 && !seen.has(s.subject)) {

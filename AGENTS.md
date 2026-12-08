@@ -33,3 +33,4 @@ use the editor.
 - All data lives in browser localStorage (keys studysprint.*); no backend or sign-in, per the user's brief.
 - Study rules (validation, weakest subject, alerts) live in src/lib/study.ts with tests in src/test/study.test.ts; keep UI free of rule logic.
 - Keep tab panels mounted under one StudyApp state owner so timers, drafts, edits, and localStorage stay synchronized across views.
+- Confidence preparation totals include the proposed session once and exclude its saved version during edits; validate on submission as well as disabling the rating to prevent bypasses without discarding legacy stored sessions.

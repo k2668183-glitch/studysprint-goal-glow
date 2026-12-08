@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   SUBJECTS, addDays, buildAlerts, inLast7, minutesBySubject, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
-  restoreSessions, validDuration, validGoal, type EntryErrors, type Session,
+  restoreSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session,
 } from "@/lib/study";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, 
 
 const KEY = "studysprint.sessions.v1";
 const GOAL_KEY = "studysprint.goal.v1";
+const DAILY_KEY = "studysprint.daily-goal.v1";
 const FRESH_KEY = "studysprint.fresh-start.v1";
 const COLORS = ["var(--teal)", "var(--orange)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const fmtH = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
@@ -20,6 +21,7 @@ export function StudyApp() {
   const [ready, setReady] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [goal, setGoal] = useState(10);
+  const [dailyGoal, setDailyGoal] = useState<number | null>(null);
   const [view, setView] = useState<View>("dashboard");
   const [subject, setSubject] = useState("");
   const [prefillMin, setPrefill] = useState<{ minutes: number; subject: string; version: number } | null>(null);
@@ -35,13 +37,16 @@ export function StudyApp() {
       localStorage.setItem(FRESH_KEY, "true");
       const g = Number(localStorage.getItem(GOAL_KEY));
       if (validGoal(g)) setGoal(g);
+      const daily = Number(localStorage.getItem(DAILY_KEY));
+      if (validDailyGoal(daily)) setDailyGoal(daily);
     } catch { setSessions([]); }
     setReady(true);
   }, []);
   useEffect(() => { if (ready) localStorage.setItem(KEY, JSON.stringify(sessions)); }, [sessions, ready]);
   useEffect(() => { if (ready) localStorage.setItem(GOAL_KEY, String(goal)); }, [goal, ready]);
+  useEffect(() => { if (ready) { if (dailyGoal === null) localStorage.removeItem(DAILY_KEY); else localStorage.setItem(DAILY_KEY, String(dailyGoal)); } }, [dailyGoal, ready]);
   const sorted = useMemo(() => [...sessions].sort((a, b) => (b.date === a.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date))), [sessions]);
-  const alerts = useMemo(() => buildAlerts(sorted, goal, today), [sorted, goal, today]);
+  const alerts = useMemo(() => buildAlerts(sorted, goal, today, dailyGoal), [sorted, goal, today, dailyGoal]);
   const subjects = useMemo(() => [...new Set([...SUBJECTS, ...sessions.map((s) => s.subject)])], [sessions]);
   const openLog = () => { setView("log"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const handoff = (minutes: number, chosen: string) => {
@@ -73,6 +78,7 @@ export function StudyApp() {
       </header>
       <main className="mx-auto max-w-5xl px-4 py-5 sm:py-8">
         <section hidden={view !== "dashboard"} role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" className="space-y-5">
+          <section aria-labelledby="smart-alerts-title" className="border-b border-border pb-5"><h2 id="smart-alerts-title" className="mb-3 font-display text-xl font-semibold">Smart Alerts</h2><Alerts alerts={alerts} /></section>
           <div><h2 className="font-display text-2xl font-semibold">Your study overview</h2><p className="mt-1 text-sm text-muted-foreground">A little progress, every day.</p></div>
           {!sessions.length && <div className="border-b border-border py-5 text-center">
             <BookOpen className="mx-auto mb-3 h-9 w-9 text-primary" />
@@ -82,8 +88,7 @@ export function StudyApp() {
               <Button variant="outline" onClick={() => { openLog(); setTimeout(() => document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }), 50); }}><Play />Focus Timer</Button>
             </div>
           </div>}
-          <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} today={today} />
-          <div className="border-t border-border pt-5"><h2 className="mb-3 font-display text-base font-semibold">Smart alerts</h2>{alerts.length ? <Alerts alerts={alerts} /> : <p className="text-sm text-muted-foreground">{sessions.length ? "You're all caught up." : "Your revision reminders will appear after your first session."}</p>}</div>
+          <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} />
         </section>
         <section hidden={view !== "log"} role="tabpanel" id="panel-log" aria-labelledby="tab-log" className="space-y-5">
           <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">What are you studying today?</p></div>
@@ -96,7 +101,7 @@ export function StudyApp() {
           {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
           <div className="grid items-start gap-6 md:grid-cols-2">
             <FocusTimer key={timerVersion} subject={subject} onLog={handoff} />
-            <EntryForm key={editing?.id ?? `new-${prefillMin?.version ?? 0}`} today={today} subject={subject} editing={editing} prefill={prefillMin} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
+            <EntryForm key={editing?.id ?? `new-${prefillMin?.version ?? 0}`} today={today} sessions={sessions} subject={subject} editing={editing} prefill={prefillMin} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
           </div>
         </section>
         <section hidden={view !== "history"} role="tabpanel" id="panel-history" aria-labelledby="tab-history" className="space-y-5">
@@ -109,7 +114,7 @@ export function StudyApp() {
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => { setSessions((prev) => [...prev, ...sampleSessions(today).filter((s) => !prev.some((p) => p.id === s.id))]); setNotice("Sample data loaded."); }}><FlaskConical />Load Sample Data</Button>
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setClearConfirm(true)}><Trash2 />Clear All Data</Button>
           </div>
-          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="mt-3 rounded-lg border border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions and reset your goal?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
+          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="mt-3 rounded-lg border border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions and reset your goals?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setDailyGoal(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
           <p className="mt-4 text-center text-xs text-muted-foreground">Your data stays in this browser.</p>
         </div>
       </main>
@@ -148,7 +153,7 @@ function Alerts({ alerts }: { alerts: ReturnType<typeof buildAlerts> }) {
   );
 }
 
-function Dashboard({ sessions, goal, setGoal, today }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; today: string }) {
+function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string }) {
   const [range, setRange] = useState<"today" | "week">("week");
   const week = sessions.filter((s) => inLast7(s.date, today));
   const weekMin = week.reduce((a, s) => a + s.minutes, 0);
@@ -163,6 +168,11 @@ function Dashboard({ sessions, goal, setGoal, today }: { sessions: Session[]; go
   const weakStat = weak ? subjectStats(sessions).length : 0;
   const [goalText, setGoalText] = useState(String(goal));
   useEffect(() => setGoalText(String(goal)), [goal]);
+  const [dailyText, setDailyText] = useState(dailyGoal === null ? "" : String(dailyGoal));
+  useEffect(() => setDailyText(dailyGoal === null ? "" : String(dailyGoal)), [dailyGoal]);
+  const dailyErr = dailyText.trim() && !validDailyGoal(Number(dailyText)) ? "Enter more than 0 and up to 24 hours, or leave blank." : "";
+  const dayMin = sessions.filter((s) => s.date === today).reduce((total, s) => total + s.minutes, 0);
+  const dailyPct = dailyGoal === null ? 0 : Math.min(100, dayMin / (dailyGoal * 60) * 100);
   const goalErr = !validGoal(Number(goalText)) ? "Enter 0.5–168 hours." : "";
 
   return (
@@ -175,12 +185,25 @@ function Dashboard({ sessions, goal, setGoal, today }: { sessions: Session[]; go
         <p className="mt-2 text-xs text-muted-foreground">{Math.round(pct)}% complete</p>
         <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!goalErr) setGoal(Number(goalText)); }}>
           <label className="sr-only" htmlFor="goal">Weekly goal (hours)</label>
-          <input id="goal" type="number" step="0.5" value={goalText} onChange={(e) => setGoalText(e.target.value)} className="field min-w-0 flex-1" />
-          <Button variant="ghost" className="btn-primary shrink-0">Set goal</Button>
+          <input id="goal" type="number" min={0.5} max={168} required step="any" value={goalText} onChange={(e) => setGoalText(e.target.value)} className="field min-w-0 flex-1" />
+          <Button variant="ghost" disabled={!!goalErr} className="btn-primary shrink-0">Set goal</Button>
         </form>
         {goalErr && <p className="mt-1 text-xs text-destructive">{goalErr}</p>}
+        {weeklyGoalWarning(goal) && <p role="status" className="mt-3 text-sm text-orange">{weeklyGoalWarning(goal)}</p>}
       </Card>
 
+      <Card title="Daily goal" right={<span className="text-xs text-muted-foreground">Today · optional</span>}>
+        <p className="font-display text-4xl font-bold">{(dayMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground">{dailyGoal === null ? " h today" : ` / ${dailyGoal} h`}</span></p>
+        <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(dailyPct)} aria-valuemin={0} aria-valuemax={100} aria-label="Daily goal progress"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${dailyPct}%` }} /></div>
+        <p className="mt-2 text-xs text-muted-foreground">{dailyGoal === null ? "No daily target set" : `${Math.round(dailyPct)}% complete today`}</p>
+        <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!dailyErr) setDailyGoal(dailyText.trim() ? Number(dailyText) : null); }}>
+          <label className="sr-only" htmlFor="daily-goal">Daily goal (hours)</label><input id="daily-goal" type="number" max={24} step="any" placeholder="Optional hours" value={dailyText} onChange={(e) => setDailyText(e.target.value)} className="field min-w-0 flex-1" />
+          <Button variant="ghost" disabled={!!dailyErr} className="btn-primary shrink-0">Set daily goal</Button>
+        </form>
+        {dailyGoal !== null && <Button type="button" variant="ghost" size="sm" className="mt-2 text-muted-foreground" onClick={() => setDailyGoal(null)}>Remove daily goal</Button>}
+        {dailyErr && <p className="mt-1 text-xs text-destructive">{dailyErr}</p>}
+        {dailyGoalAdvice(dailyGoal) && <p role="status" className="mt-3 text-sm text-orange">{dailyGoalAdvice(dailyGoal)}</p>}
+      </Card>
       <Card title="Weakest subject">
         {weak ? (
           <>
@@ -243,7 +266,7 @@ function Dashboard({ sessions, goal, setGoal, today }: { sessions: Session[]; go
   );
 }
 
-function EntryForm({ today, subject, editing, prefill, onSave, onCancel }: { today: string; subject: string; editing: Session | null; prefill: { minutes: number; subject: string } | null; onSave: (s: Session) => void; onCancel: () => void }) {
+function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCancel }: { today: string; sessions: Session[]; subject: string; editing: Session | null; prefill: { minutes: number; subject: string } | null; onSave: (s: Session) => void; onCancel: () => void }) {
   const [date, setDate] = useState(editing?.date ?? today);
   const [minutes, setMinutes] = useState(editing ? String(editing.minutes) : prefill ? String(prefill.minutes) : "");
   const [confidence, setConfidence] = useState(editing?.confidence ?? 0);
@@ -251,9 +274,12 @@ function EntryForm({ today, subject, editing, prefill, onSave, onCancel }: { tod
   const [errors, setErrors] = useState<EntryErrors>({});
   const [saved, setSaved] = useState(false);
 
+  const fiveAllowed = canRateFive(Number(minutes), subject, sessions, editing?.id);
+  useEffect(() => { if (!fiveAllowed && confidence === 5) setConfidence(4); }, [fiveAllowed, confidence]);
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const errs = validateEntry({ date, subject, minutes, confidence, notes }, today);
+    const errs = validateEntry({ date, subject, minutes, confidence, notes }, today, sessions, editing?.id);
     setErrors(errs);
     if (Object.keys(errs).length) return;
     onSave({ id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: subject.trim(), minutes: Number(minutes), confidence, notes: notes.trim() });
@@ -279,9 +305,10 @@ function EntryForm({ today, subject, editing, prefill, onSave, onCancel }: { tod
           <span className="lbl" id="conf-lbl">Confidence</span>
           <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-labelledby="conf-lbl">
             {[1, 2, 3, 4, 5].map((n) => (
-              <Button variant="ghost" type="button" key={n} role="radio" aria-checked={confidence === n} onClick={() => setConfidence(n)} className={`rounded-lg border py-2 text-sm font-semibold transition ${confidence === n ? "border-orange bg-orange text-background" : "border-border bg-secondary text-muted-foreground hover:border-orange/50"}`}>{n}</Button>
+              <Button variant="ghost" type="button" key={n} role="radio" disabled={n === 5 && !fiveAllowed} aria-checked={confidence === n} onClick={() => setConfidence(n)} className={`rounded-lg border py-2 text-sm font-semibold transition ${confidence === n ? "border-orange bg-orange text-background" : "border-border bg-secondary text-muted-foreground hover:border-orange/50"}`}>{n}</Button>
             ))}
           </div>
+          {!fiveAllowed && <p role="status" className="mt-2 text-xs text-orange">{CONFIDENCE_ADVICE}</p>}
           {err("confidence")}
         </div>
         <div>
@@ -382,6 +409,7 @@ function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, 
     if (validDuration(Number(text))) { setLength(Number(text)); setLeft(Number(text) * 60); setActiveSubject(""); setCompleted(false); }
   };
   const start = () => {
+    if (!validDuration(Number(duration)) || (!activeSubject && !subject.trim()) || left <= 0) return;
     if (!activeSubject) setActiveSubject(subject.trim());
     endRef.current = Date.now() + left * 1000;
     setRunning(true);
@@ -396,7 +424,7 @@ function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, 
         {[15, 25, 45].map((m) => <Button key={m} size="sm" variant={duration === String(m) ? "secondary" : "ghost"} disabled={locked} aria-pressed={duration === String(m)} onClick={() => configure(String(m))}>{m}m</Button>)}
         <Button size="sm" variant={!["15", "25", "45"].includes(duration) ? "secondary" : "ghost"} disabled={locked} onClick={() => { configure(""); setTimeout(() => document.getElementById("custom-minutes")?.focus(), 0); }}>Custom</Button>
       </div>
-      {!["15", "25", "45"].includes(duration) && <div className="mb-4"><label htmlFor="custom-minutes" className="lbl">Duration (minutes)</label><input id="custom-minutes" type="number" min={1} max={1440} step={1} className="field w-full" value={duration} disabled={locked} onChange={(e) => configure(e.target.value)} />{!validDuration(Number(duration)) && <p className="mt-1 text-xs text-destructive">Enter 1–1440 whole minutes.</p>}</div>}
+      {!["15", "25", "45"].includes(duration) && <div className="mb-4"><label htmlFor="custom-minutes" className="lbl">Duration (minutes)</label><input id="custom-minutes" type="number" min={5} max={1440} step={1} className="field w-full" value={duration} disabled={locked} onChange={(e) => configure(e.target.value)} />{!validDuration(Number(duration)) && <p className="mt-1 text-xs text-destructive">{Number(duration) < 5 ? TIMER_ADVICE : "Enter 5–1440 whole minutes."}</p>}</div>}
       <div className="flex flex-col items-center">
         <div className="relative h-44 w-44">
           <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true"><circle cx="60" cy="60" r={R} fill="none" stroke="var(--secondary)" strokeWidth="5" /><circle cx="60" cy="60" r={R} fill="none" stroke="var(--teal)" strokeWidth="5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (left / (length * 60))} /></svg>

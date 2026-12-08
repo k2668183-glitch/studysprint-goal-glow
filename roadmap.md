@@ -1,5 +1,5 @@
-# StudySprint cleanup
-- [x] Fresh empty start, optional samples and confirmed clear-all.
-- [x] Dashboard, Log & Timer, and History tabs with shared state.
-- [x] Subject-first logging and configurable timer with completed-time handoff.
-- [x] Preserve rules, verify persistence and mobile layout, and run tests.
+# StudySprint study rules
+- [x] Add optional persisted daily goals and weekly/daily target advice.
+- [x] Enforce 5-minute focus minimum and preparation-based confidence 5 guard.
+- [x] Put dynamic Smart Alerts at the dashboard top, including empty states.
+- [x] Verify rules, session edit/delete, persistence, and mobile/desktop flows.
