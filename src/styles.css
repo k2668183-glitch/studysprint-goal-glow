@@ -77,6 +77,15 @@
 }
 
 :root {
+  --subject-physics: oklch(0.78 0.13 182);
+  --subject-mathematics: oklch(0.76 0.16 55);
+  --subject-computer-science: oklch(0.55 0.24 264);
+  --subject-chemistry: oklch(0.7 0.17 162);
+  --subject-english: oklch(0.78 0.18 75);
+  --subject-bengali: oklch(0.65 0.24 303);
+  --subject-custom-1: oklch(0.7 0.2 16);
+  --subject-custom-2: oklch(0.76 0.12 220);
+  --subject-custom-3: oklch(0.8 0.16 125);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.129 0.042 264.695);

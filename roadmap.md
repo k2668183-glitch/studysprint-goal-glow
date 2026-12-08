@@ -9,3 +9,8 @@
 - [x] Mobile bottom navigation, touch controls, and zero-overflow checks.
 - [x] Persisted optional exam countdown, study streak, and complete reset.
 - [x] Test core flows, bonus features, persistence, and live recalculation.
+
+## Subject progress charts
+- [x] Add Progress to mobile and desktop navigation.
+- [x] Match subject colors in stacked daily bars and the subject chart, with subject details on touch.
+- [x] Verify mobile chart interactions, empty states, and live updates.

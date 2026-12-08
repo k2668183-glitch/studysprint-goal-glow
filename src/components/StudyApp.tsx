@@ -1,23 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
-  SUBJECTS, addDays, buildAlerts, inLast7, minutesBySubject, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
+  SUBJECTS, addDays, buildAlerts, inLast7, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
   restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session, type Exam,
 } from "@/lib/study";
 
+import { StudyProgress } from "@/components/StudyProgress";
 import { ExamCountdown } from "@/components/ExamCountdown";
 import { Button } from "@/components/ui/button";
-import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, Flame } from "lucide-react";
+import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, Flame, ChartNoAxesColumn } from "lucide-react";
 
 const KEY = "studysprint.sessions.v1";
 const GOAL_KEY = "studysprint.goal.v1";
 const DAILY_KEY = "studysprint.daily-goal.v1";
 const EXAM_KEY = "studysprint.exam.v1";
 const FRESH_KEY = "studysprint.fresh-start.v1";
-const COLORS = ["var(--teal)", "var(--orange)", "var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const fmtH = (m: number) => (m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`);
 
-type View = "dashboard" | "log" | "history";
+type View = "dashboard" | "log" | "history" | "progress";
 
 export function StudyApp() {
   const [ready, setReady] = useState(false);
@@ -83,8 +82,8 @@ export function StudyApp() {
           </div>
           <span className="shrink-0 text-xs text-muted-foreground">{new Date().toLocaleDateString("en", { day: "numeric", month: "short" })}</span>
         </div>
-        <div role="tablist" aria-label="Study planner" className="mx-auto hidden max-w-5xl grid-cols-3 gap-1 px-4 pb-3 sm:grid">
-          {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }] as const).map(({id, label, Icon}) => (
+        <div role="tablist" aria-label="Study planner" className="mx-auto hidden max-w-5xl grid-cols-4 gap-1 px-4 pb-3 sm:grid">
+          {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }, { id: "progress", label: "Progress", Icon: ChartNoAxesColumn }] as const).map(({id, label, Icon}) => (
             <Button key={id} id={`tab-${id}`} role="tab" aria-selected={view === id} aria-controls={`panel-${id}`} variant={view === id ? "secondary" : "ghost"} className={`h-11 min-w-0 gap-1.5 px-1 text-xs sm:text-sm ${view === id ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon />{label}</Button>
           ))}
         </div>
@@ -104,6 +103,7 @@ export function StudyApp() {
           </div>}
           <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} exam={exam} setExam={setExam} />
         </section>
+        <section hidden={view !== "progress"} role="tabpanel" id="panel-progress" aria-labelledby="tab-progress"><StudyProgress sessions={sorted} today={today} /></section>
         <section hidden={view !== "log"} role="tabpanel" id="panel-log" aria-labelledby="tab-log" className="space-y-5">
           <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">What are you studying today?</p></div>
           <div className="border-b border-border pb-5">
@@ -132,8 +132,8 @@ export function StudyApp() {
           <p className="mt-4 text-center text-xs text-muted-foreground">Your data stays in this browser.</p>
         </div>
       </main>
-      <nav aria-label="Mobile study planner" className="mobile-study-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-border bg-background/95 px-2 pt-2 backdrop-blur sm:hidden">
-        {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }] as const).map(({ id, label, Icon }) => <Button key={id} aria-current={view === id ? "page" : undefined} aria-controls={`panel-${id}`} variant="ghost" className={`h-14 min-w-0 flex-col gap-1 px-1 text-xs ${view === id ? "bg-secondary text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon className="h-5 w-5 shrink-0" />{label}</Button>)}
+      <nav aria-label="Mobile study planner" className="mobile-study-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-background/95 px-2 pt-2 backdrop-blur sm:hidden">
+        {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }, { id: "progress", label: "Progress", Icon: ChartNoAxesColumn }] as const).map(({ id, label, Icon }) => <Button key={id} aria-current={view === id ? "page" : undefined} aria-controls={`panel-${id}`} variant="ghost" className={`h-14 min-w-0 flex-col gap-1 px-1 text-xs ${view === id ? "bg-secondary text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon className="h-5 w-5 shrink-0" />{label}</Button>)}
       </nav>
     </div>
   );
@@ -171,16 +171,9 @@ function Alerts({ alerts }: { alerts: ReturnType<typeof buildAlerts> }) {
 }
 
 function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, exam, setExam }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string; exam: Exam | null; setExam: (exam: Exam | null) => void }) {
-  const [range, setRange] = useState<"today" | "week">("week");
   const week = sessions.filter((s) => inLast7(s.date, today));
   const weekMin = week.reduce((a, s) => a + s.minutes, 0);
   const pct = goal > 0 ? Math.min(100, (weekMin / (goal * 60)) * 100) : 0;
-  const scoped = range === "today" ? sessions.filter((s) => s.date === today) : week;
-  const scopedMin = scoped.reduce((a, s) => a + s.minutes, 0);
-  const bars = range === "week"
-    ? Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { label: new Date(d + "T00:00").toLocaleDateString("en", { weekday: "short" }), minutes: week.filter((s) => s.date === d).reduce((a, s) => a + s.minutes, 0) }; })
-    : minutesBySubject(scoped).map((s) => ({ label: s.subject.length > 12 ? `${s.subject.slice(0, 11)}…` : s.subject, minutes: s.minutes }));
-  const bySub = minutesBySubject(scoped);
   const weak = weakestSubject(sessions);
   const weakStat = weak ? subjectStats(sessions).length : 0;
   const [goalText, setGoalText] = useState(String(goal));
@@ -235,51 +228,7 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
         ) : <p className="text-sm text-muted-foreground">Log a session to see insights.</p>}
       </Card>
 
-      <div className="md:col-span-2">
-        <Card title="Study time" right={
-          <div className="flex rounded-lg bg-secondary p-1 text-xs" role="tablist">
-            {(["today", "week"] as const).map((r) => (
-              <Button variant="ghost" key={r} role="tab" aria-selected={range === r} onClick={() => setRange(r)} className={`rounded-md px-3 py-1.5 font-medium transition ${range === r ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>{r === "today" ? "Today" : "Last 7 Days"}</Button>
-            ))}
-          </div>
-        }>
-          <p className="mb-3 text-sm text-muted-foreground">Total <span className="font-display text-xl font-bold text-foreground">{fmtH(scopedMin)}</span></p>
-          {scoped.length === 0 ? <p className="py-10 text-center text-sm text-muted-foreground">No study logged {range === "today" ? "today" : "this week"} yet.</p> : (
-            <div className="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              <div className="h-56 min-w-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={bars} margin={{ left: -20, right: 4, top: 4 }}>
-                    <XAxis dataKey="label" tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} axisLine={false} tickLine={false} />
-                    <Tooltip cursor={{ fill: "var(--secondary)" }} contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8 }} formatter={(v: number) => [`${v} min`, "Studied"]} />
-                    <Bar dataKey="minutes" fill="var(--teal)" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="grid min-w-0 grid-cols-[96px_minmax(0,1fr)] items-center gap-3">
-                <div className="h-32">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie data={bySub} dataKey="minutes" nameKey="subject" innerRadius={36} outerRadius={58} paddingAngle={2} stroke="none" isAnimationActive={false}>
-                        {bySub.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                      </Pie>
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <ul className="min-w-0 space-y-1.5 text-xs">
-                  {bySub.map((b, i) => (
-                    <li key={b.subject} className="grid min-w-0 grid-cols-[10px_minmax(0,1fr)_auto] items-center gap-2">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: COLORS[i % COLORS.length] }} />
-                      <span className="break-words">{b.subject}</span>
-                      <span className="text-muted-foreground">{fmtH(b.minutes)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
+
     </div>
   );
 }
