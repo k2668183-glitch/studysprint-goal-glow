@@ -10,7 +10,7 @@ export function ExamCountdown({ exam, today, onChange }: { exam: Exam | null; to
   const [errors, setErrors] = useState<ReturnType<typeof validateExam>>({});
   useEffect(() => { setName(exam?.name ?? ""); setDate(exam?.date ?? ""); setErrors({}); setEditing(false); }, [exam]);
   const remaining = exam ? daysBetween(today, exam.date) : 0;
-  return <section className="min-w-0 rounded-lg border border-border bg-card p-4 sm:p-5" aria-labelledby="exam-title">
+  return <section className="glass-card min-w-0 p-4 sm:p-5" data-accent="amber" aria-labelledby="exam-title">
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
       <h2 id="exam-title" className="flex min-w-0 items-center gap-2 font-display font-semibold"><CalendarDays className="h-4 w-4 shrink-0 text-orange" />Exam countdown</h2>
       {exam && !editing && <div className="flex shrink-0"><Button size="icon" variant="ghost" aria-label="Edit exam" title="Edit exam" onClick={() => setEditing(true)}><Pencil /></Button><Button size="icon" variant="ghost" aria-label="Remove exam" title="Remove exam" onClick={() => onChange(null)}><Trash2 /></Button></div>}

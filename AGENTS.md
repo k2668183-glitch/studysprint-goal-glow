@@ -37,3 +37,4 @@ use the editor.
 - Validate numeric text and persisted records with shared Zod-backed study helpers, and canonicalize subject identity before aggregation so every entry path shares limits and charts cannot split casing variants.
 - Own optional exam state with the other persisted planner state and render its editor separately; this keeps reset and storage synchronized without mixing countdown rules into presentation.
 - Keep progress charts in a mounted StudyProgress panel, with shared subject-keyed color tokens and chart rows in study-chart.ts; this preserves subject identity when totals, dates, or sort order change.
+- Keep goal-crossing detection and persisted milestone IDs in src/lib/milestones.ts with tests; StudyApp queues their presentation and FocusTimer emits completed countdowns, so refreshes cannot retrigger achievements.

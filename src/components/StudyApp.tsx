@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SUBJECTS, addDays, buildAlerts, inLast7, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
   restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session, type Exam,
@@ -6,7 +6,10 @@ import {
 
 import { StudyProgress } from "@/components/StudyProgress";
 import { ExamCountdown } from "@/components/ExamCountdown";
+import { CelebrationModal, type Celebration } from "@/components/CelebrationModal";
+import { SubjectBadge } from "@/components/SubjectBadge";
 import { Button } from "@/components/ui/button";
+import { crossedGoalMilestones, MILESTONES_KEY, restoreMilestoneIds, type GoalProgressSnapshot } from "@/lib/milestones";
 import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, Flame, ChartNoAxesColumn } from "lucide-react";
 
 const KEY = "studysprint.sessions.v1";
@@ -33,6 +36,10 @@ export function StudyApp() {
   const [clearConfirm, setClearConfirm] = useState(false);
   const [timerVersion, setTimerVersion] = useState(0);
   const [notice, setNotice] = useState("");
+  const [celebrations, setCelebrations] = useState<Celebration[]>([]);
+  const celebratedRef = useRef<string[]>([]);
+  const goalSnapshotRef = useRef<GoalProgressSnapshot | null>(null);
+  const closeCelebration = useCallback(() => setCelebrations((items) => items.slice(1)), []);
   useEffect(() => { const timer = setInterval(() => setToday(toISO(new Date())), 1000); return () => clearInterval(timer); }, []);
 
   useEffect(() => {
@@ -44,6 +51,7 @@ export function StudyApp() {
       const daily = localStorage.getItem(DAILY_KEY) ?? "";
       if (validGoalText(daily, true)) setDailyGoal(Number(daily));
       setExam(restoreExam(localStorage.getItem(EXAM_KEY)));
+      celebratedRef.current = restoreMilestoneIds(localStorage.getItem(MILESTONES_KEY));
     } catch { setStorageError("Browser storage is unavailable. Changes may not survive closing this page."); }
     setReady(true);
   }, []);
@@ -57,6 +65,36 @@ export function StudyApp() {
       setStorageError("");
     } catch { setStorageError("Your changes could not be saved in this browser. Free some storage or allow browser storage and try again."); }
   }, [sessions, goal, dailyGoal, exam, ready]);
+  useEffect(() => {
+    if (!ready) return;
+    const current: GoalProgressSnapshot = {
+      date: today,
+      dailyMinutes: sessions.filter((session) => session.date === today).reduce((total, session) => total + session.minutes, 0),
+      weeklyMinutes: sessions.filter((session) => inLast7(session.date, today)).reduce((total, session) => total + session.minutes, 0),
+      dailyGoal,
+      weeklyGoal: goal,
+    };
+    const previous = goalSnapshotRef.current;
+    goalSnapshotRef.current = current;
+    if (!previous) return;
+    const fresh = crossedGoalMilestones(previous, current).filter((milestone) => !celebratedRef.current.includes(milestone.id));
+    if (!fresh.length) return;
+    celebratedRef.current = [...celebratedRef.current, ...fresh.map((milestone) => milestone.id)].slice(-400);
+    try { localStorage.setItem(MILESTONES_KEY, JSON.stringify(celebratedRef.current)); }
+    catch { setStorageError("This celebration could not be remembered. Your study data is still safe."); }
+    setCelebrations((items) => [...items, ...fresh.map((milestone) => milestone.kind === "daily" ? {
+      id: milestone.id,
+      eyebrow: "Daily goal achieved",
+      title: "Congratulations!",
+      body: "You crushed your Daily Study Goal! Keep the momentum going.",
+    } : {
+      id: milestone.id,
+      eyebrow: "Weekly goal achieved",
+      title: "Congratulations!",
+      body: "You crushed your Weekly Study Goal! Your consistency is paying off.",
+    })]);
+  }, [sessions, goal, dailyGoal, today, ready]);
+
   const sorted = useMemo(() => [...sessions].sort((a, b) => (b.date === a.date ? b.id.localeCompare(a.id) : b.date.localeCompare(a.date))), [sessions]);
   const alerts = useMemo(() => buildAlerts(sorted, goal, today, dailyGoal), [sorted, goal, today, dailyGoal]);
   const subjects = useMemo(() => [...new Set([...SUBJECTS, ...sessions.map((s) => s.subject)])], [sessions]);
@@ -73,48 +111,48 @@ export function StudyApp() {
   };
   if (!ready) return <div className="min-h-screen bg-background" />;
   return (
-    <div className="min-h-screen overflow-x-hidden bg-background pb-24 text-foreground sm:pb-0">
-      <header className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur">
+    <div className="min-h-screen overflow-x-hidden pb-24 text-foreground sm:pb-0">
+      <header className="sticky top-0 z-20 border-b border-border bg-background/80 backdrop-blur-xl">
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 sm:flex sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><BookOpen size={21} /></div>
-            <div className="min-w-0"><h1 className="truncate font-display text-xl font-bold">StudySprint</h1><p className="text-xs text-muted-foreground">Smart Study Planner</p></div>
+            <div className="logo-mark grid h-11 w-11 shrink-0 place-items-center rounded-xl text-primary-foreground"><BookOpen size={22} /></div>
+            <div className="min-w-0"><h1 className="truncate font-display text-xl font-bold tracking-tight">StudySprint</h1><p className="text-xs text-muted-foreground">Small sprints. Real progress.</p></div>
           </div>
-          <span className="shrink-0 text-xs text-muted-foreground">{new Date().toLocaleDateString("en", { day: "numeric", month: "short" })}</span>
+          <span className="shrink-0 rounded-full border border-border bg-card/60 px-3 py-1.5 text-xs text-muted-foreground">{new Date().toLocaleDateString("en", { day: "numeric", month: "short" })}</span>
         </div>
-        <div role="tablist" aria-label="Study planner" className="mx-auto hidden max-w-5xl grid-cols-4 gap-1 px-4 pb-3 sm:grid">
+        <div role="tablist" aria-label="Study planner" className="mx-auto hidden max-w-5xl grid-cols-4 gap-2 px-4 pb-3 sm:grid">
           {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }, { id: "progress", label: "Progress", Icon: ChartNoAxesColumn }] as const).map(({id, label, Icon}) => (
-            <Button key={id} id={`tab-${id}`} role="tab" aria-selected={view === id} aria-controls={`panel-${id}`} variant={view === id ? "secondary" : "ghost"} className={`h-11 min-w-0 gap-1.5 px-1 text-xs sm:text-sm ${view === id ? "text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon />{label}</Button>
+            <Button key={id} id={`tab-${id}`} role="tab" aria-selected={view === id} aria-controls={`panel-${id}`} variant={view === id ? "secondary" : "ghost"} className={`h-11 min-w-0 gap-1.5 rounded-xl px-1 text-xs sm:text-sm ${view === id ? "nav-active text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon />{label}</Button>
           ))}
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-4 py-5 sm:py-8">
         {storageError && <p role="alert" className="mb-4 text-sm text-destructive">{storageError}</p>}
         <section hidden={view !== "dashboard"} role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" className="space-y-5">
-          <section aria-labelledby="smart-alerts-title" className="border-b border-border pb-5"><h2 id="smart-alerts-title" className="mb-3 font-display text-xl font-semibold">Smart Alerts</h2><Alerts alerts={alerts} /></section>
-          <div className="space-y-3"><h2 className="font-display text-2xl font-semibold">Your study overview</h2><div className="inline-flex items-center gap-2 rounded-md bg-orange/10 px-3 py-2 text-sm font-medium text-orange"><Flame className="h-4 w-4 shrink-0" /><span>Study streak · {studyStreak(sessions, today)} {studyStreak(sessions, today) === 1 ? "day" : "days"}</span></div></div>
-          {!sessions.length && <div className="border-b border-border py-5 text-center">
-            <BookOpen className="mx-auto mb-3 h-9 w-9 text-primary" />
+          <section aria-labelledby="smart-alerts-title" className="glass-card p-4 sm:p-5" data-accent="amber"><h2 id="smart-alerts-title" className="mb-3 font-display text-xl font-semibold">Smart Alerts</h2><Alerts alerts={alerts} /></section>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-2xl font-semibold">Your study overview</h2><p className="mt-1 text-sm text-muted-foreground">Build momentum, one session at a time.</p></div><div className="inline-flex items-center gap-2 rounded-full border border-orange/20 bg-orange/10 px-3 py-2 text-sm font-medium text-orange"><Flame className="h-4 w-4 shrink-0" /><span>Study streak · {studyStreak(sessions, today)} {studyStreak(sessions, today) === 1 ? "day" : "days"}</span></div></div>
+          {!sessions.length && <div className="glass-card p-6 text-center" data-accent="emerald">
+            <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-primary"><BookOpen className="h-7 w-7" /></div>
             <h3 className="font-display text-xl font-semibold">A fresh start.</h3><p className="mt-2 text-sm text-muted-foreground">No sessions yet. Your first one starts here.</p>
             <div className="mt-5 grid grid-cols-2 gap-2 sm:mx-auto sm:max-w-sm">
-              <Button onClick={openLog}><Plus />Log a session</Button>
-              <Button variant="outline" onClick={() => { openLog(); setTimeout(() => document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }), 50); }}><Play />Focus Timer</Button>
+              <Button className="h-11" onClick={openLog}><Plus />Log a session</Button>
+              <Button className="h-11" variant="outline" onClick={() => { openLog(); setTimeout(() => document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }), 50); }}><Play />Focus Timer</Button>
             </div>
           </div>}
           <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} exam={exam} setExam={setExam} />
         </section>
         <section hidden={view !== "progress"} role="tabpanel" id="panel-progress" aria-labelledby="tab-progress"><StudyProgress sessions={sorted} today={today} /></section>
         <section hidden={view !== "log"} role="tabpanel" id="panel-log" aria-labelledby="tab-log" className="space-y-5">
-          <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">What are you studying today?</p></div>
-          <div className="border-b border-border pb-5">
+          <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">Choose a subject, then make the time yours.</p></div>
+          <div className="glass-card p-4 sm:p-5" data-accent="cyan">
             <label htmlFor="study-subject" className="lbl">Subject</label>
             <input id="study-subject" list="subject-list" maxLength={40} onBlur={() => setSubject(normalizeSubject(subject))} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={subject} onChange={(e) => setSubject(e.target.value)} />
             <datalist id="subject-list">{subjects.map((s) => <option key={s} value={s} />)}</datalist>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{SUBJECTS.map((s) => <Button key={s} variant={subject === s ? "secondary" : "outline"} aria-pressed={subject === s} onClick={() => setSubject(s)} className={`h-10 px-2 text-xs ${subject === s ? "border border-primary text-primary" : "text-muted-foreground"}`}>{s}</Button>)}</div>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{SUBJECTS.map((s) => <Button key={s} variant={subject === s ? "secondary" : "outline"} aria-pressed={subject === s} onClick={() => setSubject(s)} className={`h-11 rounded-xl px-2 text-xs ${subject === s ? "nav-active border border-primary text-primary" : "text-muted-foreground"}`}>{s}</Button>)}</div>
           </div>
-          {notice && <p role="status" className="text-sm text-primary">{notice}</p>}
+          {notice && <p role="status" className="rounded-xl border border-primary/20 bg-primary/10 px-4 py-3 text-sm text-primary">{notice}</p>}
           <div className="grid items-start gap-6 md:grid-cols-2">
-            <FocusTimer key={timerVersion} subject={subject} onLog={handoff} />
+            <FocusTimer key={timerVersion} subject={subject} onLog={handoff} onComplete={(minutes, chosen) => setCelebrations((items) => [...items, { id: `focus:${Date.now()}`, eyebrow: `${minutes} minutes of ${chosen}`, title: "Focus Session Complete!", body: "Great discipline! Your focused time is ready to log." }])} />
             <EntryForm key={`${timerVersion}-${editing?.id ?? `new-${prefillMin?.version ?? 0}`}`} today={today} sessions={sessions} subject={subject} editing={editing} prefill={prefillMin} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
           </div>
         </section>
@@ -128,13 +166,14 @@ export function StudyApp() {
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => { setSessions((prev) => { const next = [...prev]; for (const sample of sampleSessions(today)) { if (!next.some((p) => p.id === sample.id) && !Object.keys(validateEntry({ ...sample, minutes: String(sample.minutes) }, today, next)).length) next.push(sample); } return next; }); setNotice("Sample data loaded."); }}><FlaskConical />Load Sample Data</Button>
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setClearConfirm(true)}><Trash2 />Clear All Data</Button>
           </div>
-          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="mt-3 rounded-lg border border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions, goals, and your exam?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setDailyGoal(null); setExam(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
+          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="glass-card mt-3 border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions, goals, and your exam?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setDailyGoal(null); setExam(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); setCelebrations([]); celebratedRef.current = []; goalSnapshotRef.current = null; try { localStorage.removeItem(MILESTONES_KEY); } catch { setStorageError("Celebration history could not be cleared in this browser."); } }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
           <p className="mt-4 text-center text-xs text-muted-foreground">Your data stays in this browser.</p>
         </div>
       </main>
-      <nav aria-label="Mobile study planner" className="mobile-study-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-background/95 px-2 pt-2 backdrop-blur sm:hidden">
-        {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }, { id: "progress", label: "Progress", Icon: ChartNoAxesColumn }] as const).map(({ id, label, Icon }) => <Button key={id} aria-current={view === id ? "page" : undefined} aria-controls={`panel-${id}`} variant="ghost" className={`h-14 min-w-0 flex-col gap-1 px-1 text-xs ${view === id ? "bg-secondary text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon className="h-5 w-5 shrink-0" />{label}</Button>)}
+      <nav aria-label="Mobile study planner" className="mobile-study-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-background/85 px-2 pt-2 backdrop-blur-xl sm:hidden">
+        {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }, { id: "progress", label: "Progress", Icon: ChartNoAxesColumn }] as const).map(({ id, label, Icon }) => <Button key={id} aria-current={view === id ? "page" : undefined} aria-controls={`panel-${id}`} variant="ghost" className={`h-14 min-w-0 flex-col gap-1 rounded-xl px-1 text-xs ${view === id ? "nav-active bg-secondary text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon className="h-5 w-5 shrink-0" />{label}</Button>)}
       </nav>
+      <CelebrationModal celebration={celebrations[0] ?? null} onClose={closeCelebration} />
     </div>
   );
 }
