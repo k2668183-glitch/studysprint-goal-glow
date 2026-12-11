@@ -116,7 +116,7 @@ export function StudyApp() {
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-4 sm:flex sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
             <div className="logo-mark grid h-11 w-11 shrink-0 place-items-center rounded-xl text-primary-foreground"><BookOpen size={22} /></div>
-            <div className="min-w-0"><h1 className="truncate font-display text-xl font-bold tracking-tight">StudySprint</h1><p className="text-xs text-muted-foreground">Small sprints. Real progress.</p></div>
+            <div className="min-w-0"><h1 className="truncate font-display text-xl font-bold tracking-normal">StudySprint</h1><p className="text-xs text-muted-foreground">Small sprints. Real progress.</p></div>
           </div>
           <span className="shrink-0 rounded-full border border-border bg-card/60 px-3 py-1.5 text-xs text-muted-foreground">{new Date().toLocaleDateString("en", { day: "numeric", month: "short" })}</span>
         </div>
@@ -140,6 +140,7 @@ export function StudyApp() {
             </div>
           </div>}
           <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} exam={exam} setExam={setExam} />
+          {sessions.length > 0 && <div className="space-y-3"><h3 className="font-display text-sm font-semibold text-muted-foreground">Your subjects</h3><div className="flex flex-wrap gap-2">{[...new Set(sessions.map((session) => session.subject))].map((name) => <SubjectBadge key={name} subject={name} />)}</div></div>}
         </section>
         <section hidden={view !== "progress"} role="tabpanel" id="panel-progress" aria-labelledby="tab-progress"><StudyProgress sessions={sorted} today={today} /></section>
         <section hidden={view !== "log"} role="tabpanel" id="panel-log" aria-labelledby="tab-log" className="space-y-5">
@@ -178,11 +179,11 @@ export function StudyApp() {
   );
 }
 
-function Card({ title, children, right, id }: { title: string; children: React.ReactNode; right?: React.ReactNode; id?: string }) {
+function Card({ title, children, right, id, accent = "cyan" }: { title: string; children: React.ReactNode; right?: React.ReactNode; id?: string; accent?: "cyan" | "emerald" | "amber" }) {
   return (
-    <section id={id} className="min-w-0 rounded-lg border border-border bg-card p-4 sm:p-5">
+    <section id={id} className="glass-card min-w-0 p-4 sm:p-5" data-accent={accent}>
       <div className="mb-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-        <h2 className="truncate font-display text-base font-semibold">{title}</h2>
+        <h2 className="font-display text-base font-semibold">{title}</h2>
         {right}
       </div>
       {children}
@@ -209,6 +210,16 @@ function Alerts({ alerts }: { alerts: ReturnType<typeof buildAlerts> }) {
   );
 }
 
+function goalEncouragement(pct: number, hasTarget = true) {
+  if (!hasTarget) return "Set a target to make today feel achievable.";
+  if (pct >= 100) return "Goal achieved — brilliant work!";
+  if (pct >= 75) return "So close — one more sprint can do it.";
+  if (pct >= 50) return "Great momentum — you are past halfway.";
+  if (pct >= 25) return "Strong start. Keep building steadily.";
+  if (pct > 0) return "Every focused minute moves you forward.";
+  return "A small focused session is a great start.";
+}
+
 function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, exam, setExam }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string; exam: Exam | null; setExam: (exam: Exam | null) => void }) {
   const week = sessions.filter((s) => inLast7(s.date, today));
   const weekMin = week.reduce((a, s) => a + s.minutes, 0);
@@ -226,12 +237,13 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
 
   return (
     <div className="grid gap-5 md:grid-cols-2">
-      <Card title="Weekly goal" right={<span className="text-xs text-muted-foreground">Last 7 days</span>}>
+      <Card title="Weekly goal" accent="cyan" right={<span className="goal-percent">{Math.round(pct)}%</span>}>
+        <p className="mb-2 text-xs text-muted-foreground">Last 7 days</p>
         <p className="font-display text-4xl font-bold">{(weekMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground"> / {goal} h</span></p>
         <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Weekly goal progress">
-          <div className="h-full rounded-full bg-linear-to-r from-teal to-orange transition-all" style={{ width: `${pct}%` }} />
+          <div className="goal-progress h-full rounded-full bg-linear-to-r from-cyan via-emerald to-amber" style={{ width: `${pct}%` }} />
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">{Math.round(pct)}% complete</p>
+        <p className="mt-2 text-xs text-muted-foreground">{goalEncouragement(pct)}</p>
         <form noValidate className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); if (!goalErr) setGoal(Number(goalText)); }}>
           <label className="sr-only" htmlFor="goal">Weekly goal (hours)</label>
           <input id="goal" type="text" inputMode="decimal" maxLength={12} aria-invalid={!!goalErr} value={goalText} onChange={(e) => setGoalText(e.target.value)} className="field min-w-0 flex-1" />
@@ -241,10 +253,11 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
         {weeklyGoalWarning(goal) && <p role="status" className="mt-3 text-sm text-orange">{weeklyGoalWarning(goal)}</p>}
       </Card>
 
-      <Card title="Daily goal" right={<span className="text-xs text-muted-foreground">Today · optional</span>}>
+      <Card title="Daily goal" accent="emerald" right={<span className="goal-percent">{Math.round(dailyPct)}%</span>}>
+        <p className="mb-2 text-xs text-muted-foreground">Today · optional target</p>
         <p className="font-display text-4xl font-bold">{(dayMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground">{dailyGoal === null ? " h today" : ` / ${dailyGoal} h`}</span></p>
-        <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(dailyPct)} aria-valuemin={0} aria-valuemax={100} aria-label="Daily goal progress"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${dailyPct}%` }} /></div>
-        <p className="mt-2 text-xs text-muted-foreground">{dailyGoal === null ? "No daily target set" : `${Math.round(dailyPct)}% complete today`}</p>
+        <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(dailyPct)} aria-valuemin={0} aria-valuemax={100} aria-label="Daily goal progress"><div className="goal-progress h-full rounded-full bg-linear-to-r from-emerald to-cyan" style={{ width: `${dailyPct}%` }} /></div>
+        <p className="mt-2 text-xs text-muted-foreground">{goalEncouragement(dailyPct, dailyGoal !== null)}</p>
         <form noValidate className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); if (!dailyErr) setDailyGoal(dailyText.trim() ? Number(dailyText) : null); }}>
           <label className="sr-only" htmlFor="daily-goal">Daily goal (hours)</label><input id="daily-goal" type="text" inputMode="decimal" maxLength={12} aria-invalid={!!dailyErr} placeholder="Optional hours" value={dailyText} onChange={(e) => setDailyText(e.target.value)} className="field min-w-0 flex-1" />
           <Button variant="ghost" disabled={!!dailyErr} className="btn-primary h-11 w-full shrink-0">Set daily goal</Button>
@@ -254,10 +267,10 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
         {dailyGoalAdvice(dailyGoal) && <p role="status" className="mt-3 text-sm text-orange">{dailyGoalAdvice(dailyGoal)}</p>}
       </Card>
       <ExamCountdown exam={exam} today={today} onChange={setExam} />
-      <Card title="Weakest subject">
+      <Card title="Weakest subject" accent="amber">
         {weak ? (
           <>
-            <p className="break-words font-display text-2xl font-bold text-orange">{weak.subject}</p>
+            <SubjectBadge subject={weak.subject} className="px-3 py-1.5 text-sm" />
             <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
               <div className="border-l border-border pl-3"><p className="text-xs text-muted-foreground">Avg confidence</p><p className="font-semibold">{weak.avgConfidence.toFixed(1)} / 5</p></div>
               <div className="border-l border-border pl-3"><p className="text-xs text-muted-foreground">Total time</p><p className="font-semibold">{fmtH(weak.minutes)}</p></div>
@@ -302,7 +315,7 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
           <input id="f-date" type="date" max={today} value={date} onChange={(e) => setDate(e.target.value)} className="field min-w-0 w-full" aria-invalid={!!errors.date} />
           {err("date")}
         </div>
-        <div className="min-w-0"><p className="lbl">Subject</p><p className="break-words text-sm font-medium">{subject.trim() || "No subject selected"}</p>{err("subject")}</div>
+        <div className="min-w-0"><p className="lbl">Subject</p>{subject.trim() ? <SubjectBadge subject={normalizeSubject(subject)} /> : <p className="text-sm text-muted-foreground">No subject selected</p>}{err("subject")}</div>
         <div>
           <label htmlFor="f-min" className="lbl">Minutes studied</label>
           <input id="f-min" type="text" inputMode="numeric" maxLength={16} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
@@ -362,10 +375,10 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
       {list.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No sessions match.</p> : (
         <ul className="space-y-2">
           {list.map((s) => (
-            <li key={s.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border bg-secondary/50 p-3">
+            <li key={s.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border bg-background/30 p-3 transition-colors hover:border-primary/30">
               <div className="min-w-0">
-                <div className="flex min-w-0 items-center gap-2">
-                  <p className="truncate font-medium">{s.subject}</p>
+                <div className="mb-1 flex min-w-0 flex-wrap items-center gap-2">
+                  <SubjectBadge subject={s.subject} />
                   <span className="shrink-0 rounded bg-orange/15 px-1.5 text-xs text-orange">★{s.confidence}</span>
                 </div>
                 <p className="text-xs text-muted-foreground">{new Date(s.date + "T00:00").toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" })} · <span className="text-teal">{fmtH(s.minutes)}</span></p>
@@ -390,7 +403,7 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
   );
 }
 
-function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, subject: string) => void }) {
+function FocusTimer({ subject, onLog, onComplete }: { subject: string; onLog: (min: number, subject: string) => void; onComplete: (min: number, subject: string) => void }) {
   const [duration, setDuration] = useState("25");
   const [length, setLength] = useState(25);
   const [left, setLeft] = useState(25 * 60);
@@ -400,18 +413,22 @@ function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, 
   const endRef = useRef(0);
   const logRef = useRef(onLog);
   logRef.current = onLog;
+  const completeRef = useRef(onComplete);
+  completeRef.current = onComplete;
+  const finishedRef = useRef(false);
   useEffect(() => {
     if (!running) return;
     const tick = () => {
       const rem = Math.max(0, Math.ceil((endRef.current - Date.now()) / 1000));
       setLeft(rem);
-      if (rem === 0) { setRunning(false); setCompleted(true); logRef.current(length, activeSubject); }
+      if (rem === 0 && !finishedRef.current) { finishedRef.current = true; setRunning(false); setCompleted(true); logRef.current(length, activeSubject); completeRef.current(length, activeSubject); }
     };
     const t = setInterval(tick, 250);
     return () => clearInterval(t);
   }, [running, length, activeSubject]);
-  const reset = () => { setRunning(false); setLeft(length * 60); setActiveSubject(""); setCompleted(false); };
+  const reset = () => { finishedRef.current = false; setRunning(false); setLeft(length * 60); setActiveSubject(""); setCompleted(false); };
   const configure = (text: string) => {
+    finishedRef.current = false;
     setDuration(text);
     if (validDurationText(text)) { setLength(Number(text)); setLeft(Number(text) * 60); setActiveSubject(""); setCompleted(false); }
   };
@@ -426,7 +443,7 @@ function FocusTimer({ subject, onLog }: { subject: string; onLog: (min: number, 
   const R = 52, C = 2 * Math.PI * R;
   return (
     <Card id="focus-timer" title="Focus timer" right={<Clock3 className="h-4 w-4 text-primary" />}>
-      <p className="mb-4 break-words text-sm font-medium text-primary">{activeSubject || subject.trim() || "Choose a subject above"}</p>
+      <div className="mb-4">{activeSubject || subject.trim() ? <SubjectBadge subject={activeSubject || normalizeSubject(subject)} /> : <p className="text-sm text-muted-foreground">Choose a subject above</p>}</div>
       <div className="mb-3 grid grid-cols-4 gap-1.5" aria-label="Timer duration">
         {[15, 25, 45].map((m) => <Button key={m} size="sm" variant={duration === String(m) ? "secondary" : "ghost"} disabled={locked} aria-pressed={duration === String(m)} onClick={() => configure(String(m))}>{m}m</Button>)}
         <Button size="sm" variant={!["15", "25", "45"].includes(duration) ? "secondary" : "ghost"} disabled={locked} onClick={() => { configure(""); setTimeout(() => document.getElementById("custom-minutes")?.focus(), 0); }}>Custom</Button>

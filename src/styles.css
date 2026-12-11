@@ -200,7 +200,7 @@
     position: relative;
     isolation: isolate;
     border: 1px solid color-mix(in oklab, var(--card-accent) 16%, var(--border));
-    border-radius: var(--radius-2xl);
+    border-radius: 8px;
     background: linear-gradient(145deg, color-mix(in oklab, var(--card) 94%, var(--card-accent) 6%), var(--card));
     box-shadow: 0 20px 55px -32px color-mix(in oklab, var(--card-accent) 38%, transparent), inset 0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent);
     backdrop-filter: blur(18px) saturate(125%);

@@ -16,7 +16,7 @@
 - [x] Verify mobile chart interactions, empty states, and live updates.
 
 ## Vibrant visual upgrade
-- [ ] Add persisted one-time daily and weekly goal celebrations plus focus completion celebrations.
-- [ ] Add glass-style cards, animated goal progress, encouraging states, and tactile controls.
-- [ ] Add matching subject pills across Dashboard, History, and Progress.
-- [ ] Test milestone thresholds and verify mobile/desktop flows without changing study rules.
+- [x] Add persisted one-time daily and weekly goal celebrations plus focus completion celebrations.
+- [x] Add glass-style cards, animated goal progress, encouraging states, and tactile controls.
+- [x] Add matching subject pills across Dashboard, History, and Progress.
+- [x] Test milestone thresholds and verify mobile/desktop flows without changing study rules.
