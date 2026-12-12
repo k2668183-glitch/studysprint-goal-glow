@@ -20,3 +20,9 @@
 - [x] Add glass-style cards, animated goal progress, encouraging states, and tactile controls.
 - [x] Add matching subject pills across Dashboard, History, and Progress.
 - [x] Test milestone thresholds and verify mobile/desktop flows without changing study rules.
+
+## UX and timer safeguards
+- [x] Clean goal edit/remove states and confirm all destructive actions.
+- [x] Merge matching topics, navigate to saved History cards, and show save feedback.
+- [x] Lock timer handoffs, clean completion controls, and clear corrected minutes errors live.
+- [x] Verify tests, persistence, and mobile/desktop flows.

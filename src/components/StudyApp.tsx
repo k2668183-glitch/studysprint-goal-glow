@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SUBJECTS, addDays, buildAlerts, inLast7, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
-  restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session, type Exam,
+  saveSession, timerEntryValues, restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session, type Exam,
 } from "@/lib/study";
 
+import { toast } from "sonner";
+import { GoalControls } from "@/components/GoalControls";
+import { DeleteConfirmation } from "@/components/DeleteConfirmation";
 import { StudyProgress } from "@/components/StudyProgress";
 import { ExamCountdown } from "@/components/ExamCountdown";
 import { CelebrationModal, type Celebration } from "@/components/CelebrationModal";
 import { SubjectBadge } from "@/components/SubjectBadge";
 import { Button } from "@/components/ui/button";
 import { crossedGoalMilestones, MILESTONES_KEY, restoreMilestoneIds, type GoalProgressSnapshot } from "@/lib/milestones";
-import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, Flame, ChartNoAxesColumn } from "lucide-react";
+import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, LockKeyhole, Flame, ChartNoAxesColumn } from "lucide-react";
 
 const KEY = "studysprint.sessions.v1";
 const GOAL_KEY = "studysprint.goal.v1";
@@ -24,7 +27,7 @@ type View = "dashboard" | "log" | "history" | "progress";
 export function StudyApp() {
   const [ready, setReady] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [goal, setGoal] = useState(10);
+  const [goal, setGoal] = useState<number | null>(10);
   const [dailyGoal, setDailyGoal] = useState<number | null>(null);
   const [exam, setExam] = useState<Exam | null>(null);
   const [storageError, setStorageError] = useState("");
@@ -33,7 +36,8 @@ export function StudyApp() {
   const [subject, setSubject] = useState("");
   const [prefillMin, setPrefill] = useState<{ minutes: number; subject: string; version: number } | null>(null);
   const [editing, setEditing] = useState<Session | null>(null);
-  const [clearConfirm, setClearConfirm] = useState(false);
+  const [deletion, setDeletion] = useState<{ description: string; action: () => void } | null>(null);
+  const [savedTarget, setSavedTarget] = useState<{ id: string; version: number } | null>(null);
   const [timerVersion, setTimerVersion] = useState(0);
   const [notice, setNotice] = useState("");
   const [celebrations, setCelebrations] = useState<Celebration[]>([]);
@@ -47,7 +51,7 @@ export function StudyApp() {
       setSessions(restoreSessions(localStorage.getItem(KEY), localStorage.getItem(FRESH_KEY) === "true"));
       localStorage.setItem(FRESH_KEY, "true");
       const g = localStorage.getItem(GOAL_KEY) ?? "";
-      if (validGoalText(g)) setGoal(Number(g));
+      if (g === "null") setGoal(null); else if (validGoalText(g)) setGoal(Number(g));
       const daily = localStorage.getItem(DAILY_KEY) ?? "";
       if (validGoalText(daily, true)) setDailyGoal(Number(daily));
       setExam(restoreExam(localStorage.getItem(EXAM_KEY)));
@@ -105,10 +109,17 @@ export function StudyApp() {
     setView("log");
     setTimeout(() => document.getElementById("entry-form")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
-  const save = (entry: Session) => {
-    setSessions((prev) => prev.some((s) => s.id === entry.id) ? prev.map((s) => s.id === entry.id ? entry : s) : [...prev, entry]);
-    setEditing(null); setPrefill(null); setNotice("Session saved.");
+  const save = (entry: Session): string | null => {
+    const result = saveSession(sessions, entry);
+    if (result.error) return result.error;
+    setSessions(result.sessions);
+    setEditing(null); setPrefill(null); setNotice("");
+    setSavedTarget({ id: result.saved.id, version: Date.now() });
+    setView("history");
+    toast.success(result.merged ? `Merged with ${entry.date === today ? "today's" : "your"} ${result.saved.subject} session!` : "Session saved!", { duration: 2500 });
+    return null;
   };
+  const requestDelete = (description: string, action: () => void) => setDeletion({ description, action });
   if (!ready) return <div className="min-h-screen bg-background" />;
   return (
     <div className="min-h-screen overflow-x-hidden pb-24 text-foreground sm:pb-0">
@@ -139,7 +150,7 @@ export function StudyApp() {
               <Button className="h-11" variant="outline" onClick={() => { openLog(); setTimeout(() => document.getElementById("focus-timer")?.scrollIntoView({ behavior: "smooth" }), 50); }}><Play />Focus Timer</Button>
             </div>
           </div>}
-          <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} exam={exam} setExam={setExam} />
+          <Dashboard sessions={sorted} goal={goal} setGoal={setGoal} dailyGoal={dailyGoal} setDailyGoal={setDailyGoal} today={today} exam={exam} setExam={setExam} requestDelete={requestDelete} />
           {sessions.length > 0 && <div className="space-y-3"><h3 className="font-display text-sm font-semibold text-muted-foreground">Your subjects</h3><div className="flex flex-wrap gap-2">{[...new Set(sessions.map((session) => session.subject))].map((name) => <SubjectBadge key={name} subject={name} />)}</div></div>}
         </section>
         <section hidden={view !== "progress"} role="tabpanel" id="panel-progress" aria-labelledby="tab-progress"><StudyProgress sessions={sorted} today={today} /></section>
@@ -147,9 +158,10 @@ export function StudyApp() {
           <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">Choose a subject, then make the time yours.</p></div>
           <div className="glass-card p-4 sm:p-5" data-accent="cyan">
             <label htmlFor="study-subject" className="lbl">Subject</label>
-            <input id="study-subject" list="subject-list" maxLength={40} onBlur={() => setSubject(normalizeSubject(subject))} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <input id="study-subject" list="subject-list" maxLength={40} readOnly={!!prefillMin} onBlur={() => { if (!prefillMin) setSubject(normalizeSubject(subject)); }} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={prefillMin?.subject ?? subject} onChange={(e) => { if (!prefillMin) setSubject(e.target.value); }} />
             <datalist id="subject-list">{subjects.map((s) => <option key={s} value={s} />)}</datalist>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{SUBJECTS.map((s) => <Button key={s} variant={subject === s ? "secondary" : "outline"} aria-pressed={subject === s} onClick={() => setSubject(s)} className={`h-11 rounded-xl px-2 text-xs ${subject === s ? "nav-active border border-primary text-primary" : "text-muted-foreground"}`}>{s}</Button>)}</div>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{SUBJECTS.map((s) => <Button key={s} variant={subject === s ? "secondary" : "outline"} aria-pressed={subject === s} disabled={!!prefillMin} onClick={() => setSubject(s)} className={`h-11 rounded-xl px-2 text-xs ${subject === s ? "nav-active border border-primary text-primary" : "text-muted-foreground"}`}>{s}</Button>)}</div>
+            {prefillMin && <><p className="mt-3 flex items-center gap-2 text-xs text-primary"><LockKeyhole className="h-4 w-4" />Locked from Focus Timer: {prefillMin.minutes} min</p><Button variant="ghost" className="mt-2 h-auto min-h-11 w-full whitespace-normal text-xs" onClick={() => { setPrefill(null); setNotice(""); }}>Discard timer &amp; switch to manual entry</Button></>}
           </div>
           {notice && <p role="status" className="rounded-xl border border-primary/20 bg-primary/10 px-4 py-3 text-sm text-primary">{notice}</p>}
           <div className="grid items-start gap-6 md:grid-cols-2">
@@ -159,21 +171,21 @@ export function StudyApp() {
         </section>
         <section hidden={view !== "history"} role="tabpanel" id="panel-history" aria-labelledby="tab-history" className="space-y-5">
           <div><h2 className="font-display text-2xl font-semibold">Your sessions</h2><p className="mt-1 text-sm text-muted-foreground">Every session counts.</p></div>
-          <History key={timerVersion} sessions={sorted} subjects={subjects} onEdit={(s) => { setEditing(s); setSubject(s.subject); setPrefill(null); openLog(); }} onDelete={(id) => setSessions((p) => p.filter((s) => s.id !== id))} />
+          <History key={timerVersion} sessions={sorted} subjects={subjects} onEdit={(s) => { setEditing(s); setSubject(s.subject); setPrefill(null); openLog(); }} savedTarget={savedTarget} onDelete={(id) => requestDelete("This study session will be removed.", () => setSessions((p) => p.filter((s) => s.id !== id)))} />
           {!sessions.length && <Button onClick={openLog}><Plus />Log your first session</Button>}
         </section>
         <div className="mt-8 border-t border-border pt-4">
           <div className="grid grid-cols-2 gap-2 sm:flex">
             <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => { setSessions((prev) => { const next = [...prev]; for (const sample of sampleSessions(today)) { if (!next.some((p) => p.id === sample.id) && !Object.keys(validateEntry({ ...sample, minutes: String(sample.minutes) }, today, next)).length) next.push(sample); } return next; }); setNotice("Sample data loaded."); }}><FlaskConical />Load Sample Data</Button>
-            <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setClearConfirm(true)}><Trash2 />Clear All Data</Button>
+            <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => requestDelete("All sessions, goals, your exam, and celebration history will be removed.", () => { setSessions([]); setGoal(null); setDailyGoal(null); setExam(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setSavedTarget(null); setView("dashboard"); setNotice(""); setCelebrations([]); celebratedRef.current = []; goalSnapshotRef.current = null; try { localStorage.removeItem(MILESTONES_KEY); } catch { setStorageError("Celebration history could not be cleared in this browser."); } })}><Trash2 />Clear All Data</Button>
           </div>
-          {clearConfirm && <div role="alertdialog" aria-labelledby="clear-title" className="glass-card mt-3 border-destructive/40 p-4"><p id="clear-title" className="text-sm font-semibold">Clear all sessions, goals, and your exam?</p><p className="mt-1 text-xs text-muted-foreground">This cannot be undone.</p><div className="mt-3 flex gap-2"><Button size="sm" variant="destructive" onClick={() => { setSessions([]); setGoal(10); setDailyGoal(null); setExam(null); setEditing(null); setPrefill(null); setSubject(""); setTimerVersion((v) => v + 1); setClearConfirm(false); setView("dashboard"); setNotice(""); setCelebrations([]); celebratedRef.current = []; goalSnapshotRef.current = null; try { localStorage.removeItem(MILESTONES_KEY); } catch { setStorageError("Celebration history could not be cleared in this browser."); } }}>Clear everything</Button><Button size="sm" variant="outline" onClick={() => setClearConfirm(false)}>Cancel</Button></div></div>}
           <p className="mt-4 text-center text-xs text-muted-foreground">Your data stays in this browser.</p>
         </div>
       </main>
       <nav aria-label="Mobile study planner" className="mobile-study-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-border bg-background/85 px-2 pt-2 backdrop-blur-xl sm:hidden">
         {([{ id: "dashboard", label: "Dashboard", Icon: LayoutDashboard }, { id: "log", label: "Log & Timer", Icon: Clock3 }, { id: "history", label: "History", Icon: List }, { id: "progress", label: "Progress", Icon: ChartNoAxesColumn }] as const).map(({ id, label, Icon }) => <Button key={id} aria-current={view === id ? "page" : undefined} aria-controls={`panel-${id}`} variant="ghost" className={`h-14 min-w-0 flex-col gap-1 rounded-xl px-1 text-xs ${view === id ? "nav-active bg-secondary text-primary" : "text-muted-foreground"}`} onClick={() => { setView(id); setNotice(""); window.scrollTo({ top: 0, behavior: "smooth" }); }}><Icon className="h-5 w-5 shrink-0" />{label}</Button>)}
       </nav>
+      <DeleteConfirmation description={deletion?.description ?? null} onCancel={() => setDeletion(null)} onDelete={() => { deletion?.action(); setDeletion(null); }} />
       <CelebrationModal celebration={celebrations[0] ?? null} onClose={closeCelebration} />
     </div>
   );
@@ -220,37 +232,26 @@ function goalEncouragement(pct: number, hasTarget = true) {
   return "A small focused session is a great start.";
 }
 
-function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, exam, setExam }: { sessions: Session[]; goal: number; setGoal: (n: number) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string; exam: Exam | null; setExam: (exam: Exam | null) => void }) {
+function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, exam, setExam, requestDelete }: { sessions: Session[]; goal: number | null; setGoal: (n: number | null) => void; dailyGoal: number | null; setDailyGoal: (n: number | null) => void; today: string; exam: Exam | null; setExam: (exam: Exam | null) => void; requestDelete: (description: string, action: () => void) => void }) {
   const week = sessions.filter((s) => inLast7(s.date, today));
   const weekMin = week.reduce((a, s) => a + s.minutes, 0);
-  const pct = goal > 0 ? Math.min(100, (weekMin / (goal * 60)) * 100) : 0;
+  const pct = goal !== null && goal > 0 ? Math.min(100, (weekMin / (goal * 60)) * 100) : 0;
   const weak = weakestSubject(sessions);
   const weakStat = weak ? subjectStats(sessions).length : 0;
-  const [goalText, setGoalText] = useState(String(goal));
-  useEffect(() => setGoalText(String(goal)), [goal]);
-  const [dailyText, setDailyText] = useState(dailyGoal === null ? "" : String(dailyGoal));
-  useEffect(() => setDailyText(dailyGoal === null ? "" : String(dailyGoal)), [dailyGoal]);
-  const dailyErr = dailyText !== "" && !validGoalText(dailyText, true) ? "Enter a valid number between 0.5 and 16 hours, or leave blank." : "";
   const dayMin = sessions.filter((s) => s.date === today).reduce((total, s) => total + s.minutes, 0);
   const dailyPct = dailyGoal === null ? 0 : Math.min(100, dayMin / (dailyGoal * 60) * 100);
-  const goalErr = !validGoalText(goalText) ? "Enter a valid number between 1 and 100 hours." : "";
 
   return (
     <div className="grid gap-5 md:grid-cols-2">
       <Card title="Weekly goal" accent="cyan" right={<span className="goal-percent">{Math.round(pct)}%</span>}>
         <p className="mb-2 text-xs text-muted-foreground">Last 7 days</p>
-        <p className="font-display text-4xl font-bold">{(weekMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground"> / {goal} h</span></p>
+        <p className="font-display text-4xl font-bold">{(weekMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground">{goal === null ? " h studied" : ` / ${goal} h`}</span></p>
         <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label="Weekly goal progress">
           <div className="goal-progress h-full rounded-full bg-linear-to-r from-cyan via-emerald to-amber" style={{ width: `${pct}%` }} />
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">{goalEncouragement(pct)}</p>
-        <form noValidate className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); if (!goalErr) setGoal(Number(goalText)); }}>
-          <label className="sr-only" htmlFor="goal">Weekly goal (hours)</label>
-          <input id="goal" type="text" inputMode="decimal" maxLength={12} aria-invalid={!!goalErr} value={goalText} onChange={(e) => setGoalText(e.target.value)} className="field min-w-0 flex-1" />
-          <Button variant="ghost" disabled={!!goalErr} className="btn-primary h-11 w-full shrink-0">Set goal</Button>
-        </form>
-        {goalErr && <p className="mt-1 text-xs text-destructive">{goalErr}</p>}
-        {weeklyGoalWarning(goal) && <p role="status" className="mt-3 text-sm text-orange">{weeklyGoalWarning(goal)}</p>}
+        <p className="mt-2 text-xs text-muted-foreground">{goalEncouragement(pct, goal !== null)}</p>
+        <GoalControls value={goal} onChange={setGoal} onRemove={() => requestDelete("Your weekly goal will be removed.", () => setGoal(null))} />
+        {goal !== null && weeklyGoalWarning(goal) && <p role="status" className="mt-3 text-sm text-orange">{weeklyGoalWarning(goal)}</p>}
       </Card>
 
       <Card title="Daily goal" accent="emerald" right={<span className="goal-percent">{Math.round(dailyPct)}%</span>}>
@@ -258,12 +259,7 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
         <p className="font-display text-4xl font-bold">{(dayMin / 60).toFixed(1)}<span className="text-lg text-muted-foreground">{dailyGoal === null ? " h today" : ` / ${dailyGoal} h`}</span></p>
         <div className="mt-3 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-valuenow={Math.round(dailyPct)} aria-valuemin={0} aria-valuemax={100} aria-label="Daily goal progress"><div className="goal-progress h-full rounded-full bg-linear-to-r from-emerald to-cyan" style={{ width: `${dailyPct}%` }} /></div>
         <p className="mt-2 text-xs text-muted-foreground">{goalEncouragement(dailyPct, dailyGoal !== null)}</p>
-        <form noValidate className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(e) => { e.preventDefault(); if (!dailyErr) setDailyGoal(dailyText.trim() ? Number(dailyText) : null); }}>
-          <label className="sr-only" htmlFor="daily-goal">Daily goal (hours)</label><input id="daily-goal" type="text" inputMode="decimal" maxLength={12} aria-invalid={!!dailyErr} placeholder="Optional hours" value={dailyText} onChange={(e) => setDailyText(e.target.value)} className="field min-w-0 flex-1" />
-          <Button variant="ghost" disabled={!!dailyErr} className="btn-primary h-11 w-full shrink-0">Set daily goal</Button>
-        </form>
-        {dailyGoal !== null && <Button type="button" variant="ghost" size="sm" className="mt-2 text-muted-foreground" onClick={() => setDailyGoal(null)}>Remove daily goal</Button>}
-        {dailyErr && <p className="mt-1 text-xs text-destructive">{dailyErr}</p>}
+        <GoalControls value={dailyGoal} daily onChange={setDailyGoal} onRemove={() => requestDelete("Your daily goal will be removed.", () => setDailyGoal(null))} />
         {dailyGoalAdvice(dailyGoal) && <p role="status" className="mt-3 text-sm text-orange">{dailyGoalAdvice(dailyGoal)}</p>}
       </Card>
       <ExamCountdown exam={exam} today={today} onChange={setExam} />
@@ -285,25 +281,26 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
   );
 }
 
-function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCancel }: { today: string; sessions: Session[]; subject: string; editing: Session | null; prefill: { minutes: number; subject: string } | null; onSave: (s: Session) => void; onCancel: () => void }) {
+function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCancel }: { today: string; sessions: Session[]; subject: string; editing: Session | null; prefill: { minutes: number; subject: string } | null; onSave: (s: Session) => string | null; onCancel: () => void }) {
   const [date, setDate] = useState(editing?.date ?? today);
   const [minutes, setMinutes] = useState(editing ? String(editing.minutes) : prefill ? String(prefill.minutes) : "");
   const [confidence, setConfidence] = useState(editing?.confidence ?? 0);
   const [notes, setNotes] = useState(editing?.notes ?? "");
   const [errors, setErrors] = useState<EntryErrors>({});
-  const [saved, setSaved] = useState(false);
+  const locked = prefill !== null;
+  const values = timerEntryValues(subject, minutes, prefill);
 
-  const fiveAllowed = canRateFive(Number(minutes), subject, sessions, editing?.id);
+  const fiveAllowed = canRateFive(Number(values.minutes), values.subject, sessions, editing?.id);
   useEffect(() => { if (!fiveAllowed && confidence === 5) setConfidence(4); }, [fiveAllowed, confidence]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSaved(false);
-    const errs = validateEntry({ date, subject, minutes, confidence, notes }, today, sessions, editing?.id);
+    const errs = validateEntry({ date, subject: values.subject, minutes: values.minutes, confidence, notes }, today, sessions, editing?.id);
     setErrors(errs);
     if (Object.keys(errs).length) return;
-    onSave({ id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: normalizeSubject(subject), minutes: Number(minutes), confidence, notes: notes.trim() });
-    if (!editing) { setMinutes(""); setConfidence(0); setNotes(""); setSaved(true); setTimeout(() => setSaved(false), 2000); }
+    const saveError = onSave({ id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: normalizeSubject(values.subject), minutes: Number(values.minutes), confidence, notes: notes.trim() });
+    if (saveError) { setErrors({ minutes: saveError }); return; }
+    if (!editing) { setMinutes(""); setConfidence(0); setNotes(""); }
   };
   const err = (k: keyof EntryErrors) => errors[k] && <p className="mt-1 text-xs text-destructive">{errors[k]}</p>;
 
@@ -318,7 +315,8 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
         <div className="min-w-0"><p className="lbl">Subject</p>{subject.trim() ? <SubjectBadge subject={normalizeSubject(subject)} /> : <p className="text-sm text-muted-foreground">No subject selected</p>}{err("subject")}</div>
         <div>
           <label htmlFor="f-min" className="lbl">Minutes studied</label>
-          <input id="f-min" type="text" inputMode="numeric" maxLength={16} value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
+          <input id="f-min" type="text" inputMode="numeric" maxLength={16} value={values.minutes} readOnly={locked} onChange={(e) => { if (locked) return; const next = e.target.value; setMinutes(next); const minutesError = validateEntry({ date, subject: values.subject, minutes: next, confidence, notes }, today, sessions, editing?.id).minutes; setErrors((previous) => { const { minutes: old, ...rest } = previous; return minutesError ? { ...rest, minutes: minutesError } : rest; }); }} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
+          {locked && <p className="mt-2 flex items-center gap-2 text-xs text-primary"><LockKeyhole className="h-4 w-4" />Locked from Focus Timer: {prefill.minutes} min</p>}
           {err("minutes")}
         </div>
         <div>
@@ -332,23 +330,29 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
           {err("confidence")}
         </div>
         <div>
-          <label htmlFor="f-notes" className="lbl">Notes <span className="text-muted-foreground">(optional)</span></label>
+          <label htmlFor="f-notes" className="lbl">Topic / Notes <span className="text-muted-foreground">(optional)</span></label>
           <textarea id="f-notes" rows={2} maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} className="field w-full resize-none" />
           {err("notes")}
         </div>
         <Button variant="ghost" type="submit" className="btn-primary h-11 w-full py-2.5">{editing ? "Save changes" : "Add session"}</Button>
-        {saved && <p className="text-center text-xs text-teal">Session saved ✓</p>}
       </form>
     </Card>
   );
 }
 
-function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]; subjects: string[]; onEdit: (s: Session) => void; onDelete: (id: string) => void }) {
+function History({ sessions, subjects, onEdit, onDelete, savedTarget }: { sessions: Session[]; subjects: string[]; onEdit: (s: Session) => void; onDelete: (id: string) => void; savedTarget: { id: string; version: number } | null }) {
   const [q, setQ] = useState("");
   const [sub, setSub] = useState("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  useEffect(() => {
+    if (!savedTarget) return;
+    setQ(""); setSub("all"); setFrom(""); setTo(""); setHighlight(savedTarget.id);
+    const scroll = setTimeout(() => document.getElementById(`session-${savedTarget.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+    const clear = setTimeout(() => setHighlight(null), 2000);
+    return () => { clearTimeout(scroll); clearTimeout(clear); };
+  }, [savedTarget]);
   const list = sessions.filter((s) => {
     const t = q.trim().toLowerCase();
     if (t && !s.subject.toLowerCase().includes(t) && !s.notes.toLowerCase().includes(t)) return false;
@@ -375,7 +379,7 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
       {list.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No sessions match.</p> : (
         <ul className="space-y-2">
           {list.map((s) => (
-            <li key={s.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border bg-background/30 p-3 transition-colors hover:border-primary/30">
+            <li id={`session-${s.id}`} key={s.id} data-highlighted={highlight === s.id} className="saved-session grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-border bg-background/30 p-3 transition-colors hover:border-primary/30">
               <div className="min-w-0">
                 <div className="mb-1 flex min-w-0 flex-wrap items-center gap-2">
                   <SubjectBadge subject={s.subject} />
@@ -384,17 +388,10 @@ function History({ sessions, subjects, onEdit, onDelete }: { sessions: Session[]
                 <p className="text-xs text-muted-foreground">{new Date(s.date + "T00:00").toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" })} · <span className="text-teal">{fmtH(s.minutes)}</span></p>
                 {s.notes && <p className="mt-0.5 truncate text-xs text-muted-foreground">{s.notes}</p>}
               </div>
-              {confirm === s.id ? (
-                <div className="flex shrink-0 gap-1">
-                  <Button variant="ghost" onClick={() => { onDelete(s.id); setConfirm(null); }} className="rounded-md bg-destructive px-2.5 py-1.5 text-xs font-medium text-destructive-foreground">Delete</Button>
-                  <Button variant="ghost" onClick={() => setConfirm(null)} className="rounded-md px-2 py-1.5 text-xs text-muted-foreground">Keep</Button>
-                </div>
-              ) : (
-                <div className="flex shrink-0 gap-1">
-                  <Button variant="ghost" aria-label={`Edit ${s.subject} session`} onClick={() => { onEdit(s); document.getElementById("entry-form")?.scrollIntoView({ behavior: "smooth" }); }} title="Edit session" className="h-11 w-11 p-0 text-muted-foreground hover:text-primary"><Pencil /></Button>
-                  <Button variant="ghost" aria-label={`Delete ${s.subject} session`} onClick={() => setConfirm(s.id)} title="Delete session" className="h-11 w-11 p-0 text-muted-foreground hover:text-destructive"><Trash2 /></Button>
-                </div>
-              )}
+              <div className="flex shrink-0 gap-1">
+                <Button variant="ghost" aria-label={`Edit ${s.subject} session`} onClick={() => onEdit(s)} title="Edit session" className="h-11 w-11 p-0 text-muted-foreground hover:text-primary"><Pencil /></Button>
+                <Button variant="ghost" aria-label={`Delete ${s.subject} session`} onClick={() => onDelete(s.id)} title="Delete session" className="h-11 w-11 p-0 text-muted-foreground hover:text-destructive"><Trash2 /></Button>
+              </div>
             </li>
           ))}
         </ul>
@@ -439,7 +436,7 @@ function FocusTimer({ subject, onLog, onComplete }: { subject: string; onLog: (m
     setRunning(true);
   };
   const elapsedMin = Math.floor((length * 60 - left) / 60);
-  const locked = running || (left < length * 60 && !completed);
+  const locked = running || left < length * 60;
   const R = 52, C = 2 * Math.PI * R;
   return (
     <Card id="focus-timer" title="Focus timer" right={<Clock3 className="h-4 w-4 text-primary" />}>
@@ -454,11 +451,11 @@ function FocusTimer({ subject, onLog, onComplete }: { subject: string; onLog: (m
           <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true"><circle cx="60" cy="60" r={R} fill="none" stroke="var(--secondary)" strokeWidth="5" /><circle cx="60" cy="60" r={R} fill="none" stroke="var(--teal)" strokeWidth="5" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (left / (length * 60))} /></svg>
           <div role="timer" aria-label="Time remaining" className="absolute inset-0 flex flex-col items-center justify-center"><span className="font-display text-4xl font-semibold tabular-nums">{String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}</span><span className="mt-1 text-xs text-muted-foreground">{completed ? "Complete" : running ? "Focusing" : left < length * 60 ? "Paused" : "Ready when you are"}</span></div>
         </div>
-        <div className="mt-4 grid w-full grid-cols-2 gap-2">
-          <Button className="h-11" onClick={() => running ? setRunning(false) : start()} disabled={left === 0 || !validDurationText(duration) || (!activeSubject && (!subject.trim() || subject.trim().length > 40))}>{running ? <Pause /> : <Play />}{running ? "Pause" : left < length * 60 ? "Resume" : "Start"}</Button>
+        <div className={`mt-4 grid w-full gap-2 ${completed ? "grid-cols-1" : "grid-cols-2"}`}>
+          {!completed && <Button className="h-11" onClick={() => running ? setRunning(false) : start()} disabled={left === 0 || !validDurationText(duration) || (!activeSubject && (!subject.trim() || subject.trim().length > 40))}>{running ? <Pause /> : <Play />}{running ? "Pause" : left < length * 60 ? "Resume" : "Start"}</Button>}
           <Button className="h-11" variant="outline" onClick={reset}><RotateCcw />Reset</Button>
         </div>
-        <Button variant="ghost" disabled={elapsedMin < 1 || completed} onClick={() => { setRunning(false); onLog(elapsedMin, activeSubject); reset(); }} className="mt-2 h-11 w-full text-orange"><Plus />Log completed time{elapsedMin >= 1 ? ` (${elapsedMin} min)` : ""}</Button>
+        {completed ? <p role="status" className="mt-3 text-center text-sm text-primary">Your completed time is ready to save in the session form.</p> : <Button variant="ghost" disabled={elapsedMin < 1 || completed} onClick={() => { setRunning(false); onLog(elapsedMin, activeSubject); reset(); }} className="mt-2 h-11 w-full text-orange"><Plus />Log completed time{elapsedMin >= 1 ? ` (${elapsedMin} min)` : ""}</Button>}
       </div>
     </Card>
   );

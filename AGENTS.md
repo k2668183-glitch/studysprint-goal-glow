@@ -38,3 +38,7 @@ use the editor.
 - Own optional exam state with the other persisted planner state and render its editor separately; this keeps reset and storage synchronized without mixing countdown rules into presentation.
 - Keep progress charts in a mounted StudyProgress panel, with shared subject-keyed color tokens and chart rows in study-chart.ts; this preserves subject identity when totals, dates, or sort order change.
 - Keep goal-crossing detection and persisted milestone IDs in src/lib/milestones.ts with tests; StudyApp queues their presentation and FocusTimer emits completed countdowns, so refreshes cannot retrigger achievements.
+
+- Route new session writes through saveSession in study.ts; merge only nonempty matching topics and keep per-session and daily limits valid so stored rows always restore safely.
+- Treat timer handoffs as immutable subject/minute values until discarded; use those values at submission as well as read-only controls to prevent inflated logs.
+- Use shared GoalControls and DeleteConfirmation for goal state transitions and destructive actions; keep nullable goals in StudyApp so removal persists and alerts remain visible.

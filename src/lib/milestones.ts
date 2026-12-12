@@ -7,7 +7,7 @@ export interface GoalProgressSnapshot {
   dailyMinutes: number;
   weeklyMinutes: number;
   dailyGoal: number | null;
-  weeklyGoal: number;
+  weeklyGoal: number | null;
 }
 
 export interface GoalMilestone {
@@ -27,7 +27,7 @@ export function crossedGoalMilestones(previous: GoalProgressSnapshot, current: G
     milestones.push({ id: `daily:${current.date}:${current.dailyGoal}`, kind: "daily" });
   }
   if (
-    previous.weeklyGoal > 0 && current.weeklyGoal > 0 &&
+    previous.weeklyGoal !== null && current.weeklyGoal !== null && previous.weeklyGoal > 0 && current.weeklyGoal > 0 &&
     previous.weeklyMinutes < previous.weeklyGoal * 60 &&
     current.weeklyMinutes >= current.weeklyGoal * 60
   ) {

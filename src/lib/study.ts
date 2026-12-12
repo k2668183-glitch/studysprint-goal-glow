@@ -190,15 +190,16 @@ export function weakestSubject(sessions: Session[]): SubjectStat | null {
 
 export interface Alert { id: string; kind: "inactive" | "goal" | "consistency" | "success"; title: string; body: string }
 
-export function buildAlerts(sessions: Session[], goalHours: number, today: string, dailyHours: number | null = null): Alert[] {
+export function buildAlerts(sessions: Session[], goalHours: number | null, today: string, dailyHours: number | null = null): Alert[] {
   const alerts: Alert[] = [];
   const weekMin = sessions.filter((s) => inLast7(s.date, today)).reduce((a, s) => a + s.minutes, 0);
-  const remaining = goalHours * 60 - weekMin;
-  if (goalHours > 0) {
+  const remaining = (goalHours ?? 0) * 60 - weekMin;
+  if (goalHours !== null && goalHours > 0) {
     if (remaining > 0)
       alerts.push({ id: "goal", kind: "goal", title: `You are ${(remaining / 60).toFixed(1)} hours short of this week's target`, body: `You've done ${(weekMin / 60).toFixed(1)} of ${goalHours} h in the last 7 days.` });
     else alerts.push({ id: "goal", kind: "success", title: "Weekly goal reached 🎉", body: `${(weekMin / 60).toFixed(1)} h in the last 7 days. Great consistency!` });
   }
+  if (goalHours === null) alerts.push({ id: "goal", kind: "goal", title: "Set your weekly study target", body: "Add a weekly goal to track your progress over the last 7 days." });
   const dayMin = sessions.filter((s) => s.date === today).reduce((total, s) => total + s.minutes, 0);
   if (dailyHours === null) alerts.push({ id: "daily", kind: "goal", title: "Set today's optional daily target", body: `You've studied ${(dayMin / 60).toFixed(1)} hours today. Add a daily goal to track today's remaining hours.` });
   else {
@@ -236,4 +237,20 @@ export function sampleSessions(today: string): Session[] {
     [8, "Chemistry", 30, 2, "Periodic trends"],
   ];
   return rows.map(([ago, subject, minutes, confidence, notes], i) => ({ id: `sample-${i}`, date: addDays(today, -ago), subject, minutes, confidence, notes }));
+}
+
+/** Additions merge only when a nonempty topic, subject and date match; edits replace their own row. */
+export function saveSession(sessions: Session[], entry: Session): { sessions: Session[]; saved: Session; merged: boolean; error: string | null } {
+  const existing = sessions.find((session) => session.id === entry.id);
+  if (existing) return { sessions: sessions.map((session) => session.id === entry.id ? entry : session), saved: entry, merged: false, error: null };
+  const topic = entry.notes.trim().toLowerCase();
+  const match = topic ? sessions.find((session) => session.date === entry.date && normalizeSubject(session.subject) === normalizeSubject(entry.subject) && session.notes.trim().toLowerCase() === topic) : undefined;
+  if (!match) return { sessions: [...sessions, entry], saved: entry, merged: false, error: null };
+  if (match.minutes + entry.minutes > 720) return { sessions, saved: entry, merged: false, error: "This merge would exceed 720 minutes in one session. Use a different topic or edit the existing session." };
+  const saved = { ...match, minutes: match.minutes + entry.minutes, confidence: entry.confidence };
+  return { sessions: sessions.map((session) => session.id === match.id ? saved : session), saved, merged: true, error: null };
+}
+
+export function timerEntryValues(subject: string, minutes: string, prefill: { subject: string; minutes: number } | null) {
+  return prefill ? { subject: prefill.subject, minutes: String(prefill.minutes) } : { subject, minutes };
 }
