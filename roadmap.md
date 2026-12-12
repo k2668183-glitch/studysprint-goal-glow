@@ -1,6 +1,6 @@
 # StudySprint study rules
 - [x] Add optional persisted daily goals and weekly/daily target advice.
-- [x] Enforce 5-minute focus minimum and preparation-based confidence 5 guard.
+- [x] Enforce 5-minute focus minimum and confirm short confidence-5 sessions without blocking ratings.
 - [x] Put dynamic Smart Alerts at the dashboard top, including empty states.
 - [x] Verify rules, session edit/delete, persistence, and mobile/desktop flows.
 
@@ -26,3 +26,8 @@
 - [x] Merge matching topics, navigate to saved History cards, and show save feedback.
 - [x] Lock timer handoffs, clean completion controls, and clear corrected minutes errors live.
 - [x] Verify tests, persistence, and mobile/desktop flows.
+
+## Confidence confirmation and initial timer locks
+- [ ] Replace confidence hard locks with short-session Yes/No confirmation in add and edit forms.
+- [ ] Disable initial timer subject/minute inputs, preserve exact submit values, and keep saved-session edits unrestricted.
+- [ ] Verify confirmation branches, timer handoffs, saved edits, persistence, and mobile/desktop layouts.

@@ -80,7 +80,6 @@ export function validGoal(hours: number): boolean {
 
 export const WEEKLY_WARNING = "Warning: 5 hours or less per week is too low for meaningful progress. Consider setting a higher weekly target (e.g., 10+ hours).";
 export const TIMER_ADVICE = "Minimum 5 minutes required. Less than 5 minutes is too short for deep focus—only quick revision is possible. Set at least 5 to 25 minutes for a productive session.";
-export const CONFIDENCE_ADVICE = "Confidence 5 requires solid preparation (at least 30+ mins in this session or 60+ mins total in this subject).";
 
 export function weeklyGoalWarning(hours: number): string {
   return validGoal(hours) && hours <= 5 ? WEEKLY_WARNING : "";
@@ -95,12 +94,8 @@ export function dailyGoalAdvice(hours: number | null): string {
   return hours < 1 ? "Warning: Under 1 hour per day is a low daily target. Consider at least 1 hour for steady progress." : hours >= 5 ? "5 hours/day or more is a strong daily target. Take regular breaks." : "";
 }
 
-// Include the proposed session once; edits replace the saved session rather than double-counting it.
-export function canRateFive(minutes: number, subject: string, sessions: Session[], editingId?: string): boolean {
-  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 720) return false;
-  const previous = sessions.filter((s) => s.id !== editingId && normalizeSubject(s.subject) === normalizeSubject(subject))
-    .reduce((total, s) => total + s.minutes, 0);
-  return minutes >= 30 || previous + Math.max(0, minutes) >= 60;
+export function needsConfidenceConfirmation(minutes: number, confidence: number): boolean {
+  return confidence === 5 && Number.isInteger(minutes) && minutes >= 1 && minutes < 30;
 }
 
 export function toISO(d: Date): string {
@@ -149,8 +144,6 @@ export function validateEntry(input: EntryInput, today: string, sessions?: Sessi
     e.minutes = "Total study time on this date cannot exceed 1,440 minutes (24 hours).";
   if (!Number.isInteger(input.confidence) || input.confidence < 1 || input.confidence > 5)
     e.confidence = "Pick a confidence from 1 to 5.";
-  else if (input.confidence === 5 && sessions && !canRateFive(n, subj, sessions, editingId))
-    e.confidence = CONFIDENCE_ADVICE;
   if (!notesSchema.safeParse(input.notes).success) e.notes = "Notes must be 300 characters or fewer.";
   return e;
 }
@@ -215,9 +208,9 @@ export function buildAlerts(sessions: Session[], goalHours: number | null, today
   const seen = new Set<string>();
   for (const original of sessions) {
     const s = { ...original, subject: normalizeSubject(original.subject) };
-    if (s.confidence >= 4 && s.minutes < 20 && !seen.has(s.subject)) {
+    if ((s.confidence === 5 && s.minutes < 30 || s.confidence === 4 && s.minutes < 20) && !seen.has(s.subject)) {
       seen.add(s.subject);
-      alerts.push({ id: `cc-${s.subject}`, kind: "consistency", title: `Double-check ${s.subject}`, body: `Rated ${s.confidence}/5 after only ${s.minutes} min on ${s.date}. Try a quick self-test to confirm.` });
+      alerts.push({ id: `cc-${s.subject}`, kind: "consistency", title: s.confidence === 5 ? `Quick check: ${s.subject}` : `Double-check ${s.subject}`, body: s.confidence === 5 ? `Quick check: You rated ${s.subject} 5/5 after a ${s.minutes}-min session—do a quick recall test to lock it in.` : `Rated ${s.confidence}/5 after only ${s.minutes} min on ${s.date}. Try a quick self-test to confirm.` });
     }
   }
   return alerts;
