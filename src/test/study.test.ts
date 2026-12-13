@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { validateEntry, weakestSubject, buildAlerts, restoreSessions, sampleSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, canRateFive, normalizeSubject, minutesBySubject, subjectStats, validGoalText, validDurationText, validateExam, restoreExam, studyStreak, type Session } from "@/lib/study";
+import { validateEntry, weakestSubject, buildAlerts, restoreSessions, sampleSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, needsConfidenceConfirmation, normalizeSubject, minutesBySubject, subjectStats, validGoalText, validDurationText, validateExam, restoreExam, studyStreak, type Session } from "@/lib/study";
 
 const today = "2026-12-07";
 const base = { date: today, subject: "Physics", minutes: "30", confidence: 3, notes: "" };
@@ -95,19 +95,20 @@ describe("goal advice and confidence preparation", () => {
     expect(validDailyGoal(16.1)).toBe(false);
     expect(validDailyGoal(0.49)).toBe(false);
   });
-  it("blocks confidence 5 below 30 session minutes and 60 subject minutes", () => {
-    expect(canRateFive(29, "Physics", [])).toBe(false);
-    expect(canRateFive(30, "Physics", [])).toBe(true);
-    expect(canRateFive(10, "Physics", [s({ minutes: 49 })])).toBe(false);
-    expect(canRateFive(10, "Physics", [s({ minutes: 50 })])).toBe(true);
-    expect(canRateFive(10, "Chemistry", [s({ minutes: 60 })])).toBe(false);
-    expect(validateEntry({ ...base, minutes: "29", confidence: 5 }, today, []).confidence).toBeDefined();
-    expect(validateEntry({ ...base, minutes: "29", confidence: 4 }, today, [])).toEqual({});
+  it("requires confirmation for confidence 5 only below 30 session minutes", () => {
+    for (const minutes of [1, 5, 29]) expect(needsConfidenceConfirmation(minutes, 5)).toBe(true);
+    for (const minutes of [30, 60, 720]) expect(needsConfidenceConfirmation(minutes, 5)).toBe(false);
+    for (const confidence of [1, 2, 3, 4]) expect(needsConfidenceConfirmation(5, confidence)).toBe(false);
   });
-  it("does not double-count the saved session when editing", () => {
-    const rows = [s({ id: "edit", minutes: 60 }), s({ id: "other", minutes: 20 })];
-    expect(canRateFive(20, "Physics", rows, "edit")).toBe(false);
-    expect(validateEntry({ ...base, minutes: "20", confidence: 5 }, today, rows, "edit").confidence).toBeDefined();
+  it("accepts short confidence 5 entries and edits regardless of past subject hours", () => {
+    for (const rows of [[], [s({ id: "edit", minutes: 60 }), s({ minutes: 120 })]]) {
+      expect(validateEntry({ ...base, minutes: "5", confidence: 5 }, today, rows, "edit")).toEqual({});
+    }
+    expect(restoreSessions(JSON.stringify([s({ minutes: 5, confidence: 5 })]))).toHaveLength(1);
+  });
+  it("flags 29-minute confidence 5 sessions but not 30-minute ones", () => {
+    expect(buildAlerts([s({ minutes: 29, confidence: 5 })], 10, today).some((a) => a.id === "cc-Physics")).toBe(true);
+    expect(buildAlerts([s({ minutes: 30, confidence: 5 })], 10, today).some((a) => a.id === "cc-Physics")).toBe(false);
   });
   it("recalculates daily and weekly alerts after edits, deletions and goal changes", () => {
     const rows = [s({ minutes: 60 }), s({ date: "2026-12-06", minutes: 60 })];

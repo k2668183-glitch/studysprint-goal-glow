@@ -28,6 +28,6 @@
 - [x] Verify tests, persistence, and mobile/desktop flows.
 
 ## Confidence confirmation and initial timer locks
-- [ ] Replace confidence hard locks with short-session Yes/No confirmation in add and edit forms.
-- [ ] Disable initial timer subject/minute inputs, preserve exact submit values, and keep saved-session edits unrestricted.
-- [ ] Verify confirmation branches, timer handoffs, saved edits, persistence, and mobile/desktop layouts.
+- [x] Replace confidence hard locks with short-session Yes/No confirmation in add and edit forms.
+- [x] Disable initial timer subject/minute inputs, preserve exact submit values, and keep saved-session edits unrestricted.
+- [x] Verify confirmation branches, timer handoffs, saved edits, persistence, and mobile/desktop layouts.

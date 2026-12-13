@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SUBJECTS, addDays, buildAlerts, inLast7, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
-  saveSession, timerEntryValues, restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, canRateFive, TIMER_ADVICE, CONFIDENCE_ADVICE, type EntryErrors, type Session, type Exam,
+  saveSession, timerEntryValues, restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, needsConfidenceConfirmation, TIMER_ADVICE, type EntryErrors, type Session, type Exam,
 } from "@/lib/study";
 
 import { toast } from "sonner";
 import { GoalControls } from "@/components/GoalControls";
+import { ConfidenceConfirmation } from "@/components/ConfidenceConfirmation";
 import { DeleteConfirmation } from "@/components/DeleteConfirmation";
 import { StudyProgress } from "@/components/StudyProgress";
 import { ExamCountdown } from "@/components/ExamCountdown";
@@ -158,15 +159,15 @@ export function StudyApp() {
           <div><h2 className="font-display text-2xl font-semibold">Time to focus</h2><p className="mt-1 text-sm text-muted-foreground">Choose a subject, then make the time yours.</p></div>
           <div className="glass-card p-4 sm:p-5" data-accent="cyan">
             <label htmlFor="study-subject" className="lbl">Subject</label>
-            <input id="study-subject" list="subject-list" maxLength={40} readOnly={!!prefillMin} onBlur={() => { if (!prefillMin) setSubject(normalizeSubject(subject)); }} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={prefillMin?.subject ?? subject} onChange={(e) => { if (!prefillMin) setSubject(e.target.value); }} />
+            <input id="study-subject" list="subject-list" maxLength={40} disabled={!!prefillMin && !editing} readOnly={!!prefillMin && !editing} onBlur={() => { if (!prefillMin) setSubject(normalizeSubject(subject)); }} placeholder="Choose or type a subject" className="field w-full sm:max-w-md" value={prefillMin?.subject ?? subject} onChange={(e) => { if (!prefillMin) setSubject(e.target.value); }} />
             <datalist id="subject-list">{subjects.map((s) => <option key={s} value={s} />)}</datalist>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{SUBJECTS.map((s) => <Button key={s} variant={subject === s ? "secondary" : "outline"} aria-pressed={subject === s} disabled={!!prefillMin} onClick={() => setSubject(s)} className={`h-11 rounded-xl px-2 text-xs ${subject === s ? "nav-active border border-primary text-primary" : "text-muted-foreground"}`}>{s}</Button>)}</div>
-            {prefillMin && <><p className="mt-3 flex items-center gap-2 text-xs text-primary"><LockKeyhole className="h-4 w-4" />Locked from Focus Timer: {prefillMin.minutes} min</p><Button variant="ghost" className="mt-2 h-auto min-h-11 w-full whitespace-normal text-xs" onClick={() => { setPrefill(null); setNotice(""); }}>Discard timer &amp; switch to manual entry</Button></>}
+            {prefillMin && <><p className="mt-3 flex items-center gap-2 text-xs text-primary"><LockKeyhole className="h-4 w-4" />Locked from Focus Timer ({prefillMin.minutes} min)</p><Button variant="ghost" className="mt-2 h-auto min-h-11 w-full whitespace-normal text-xs" onClick={() => { setPrefill(null); setNotice(""); }}>Discard timer &amp; log manually</Button></>}
           </div>
           {notice && <p role="status" className="rounded-xl border border-primary/20 bg-primary/10 px-4 py-3 text-sm text-primary">{notice}</p>}
           <div className="grid items-start gap-6 md:grid-cols-2">
             <FocusTimer key={timerVersion} subject={subject} onLog={handoff} onComplete={(minutes, chosen) => setCelebrations((items) => [...items, { id: `focus:${Date.now()}`, eyebrow: `${minutes} minutes of ${chosen}`, title: "Focus Session Complete!", body: "Great discipline! Your focused time is ready to log." }])} />
-            <EntryForm key={`${timerVersion}-${editing?.id ?? `new-${prefillMin?.version ?? 0}`}`} today={today} sessions={sessions} subject={subject} editing={editing} prefill={prefillMin} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
+            <EntryForm key={`${timerVersion}-${editing?.id ?? `new-${prefillMin?.version ?? 0}`}`} today={today} sessions={sessions} subject={subject} editing={editing} prefill={editing ? null : prefillMin} onDiscardTimer={() => { setPrefill(null); setNotice(""); }} onSave={save} onCancel={() => { setEditing(null); setPrefill(null); }} />
           </div>
         </section>
         <section hidden={view !== "history"} role="tabpanel" id="panel-history" aria-labelledby="tab-history" className="space-y-5">
@@ -281,26 +282,34 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
   );
 }
 
-function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCancel }: { today: string; sessions: Session[]; subject: string; editing: Session | null; prefill: { minutes: number; subject: string } | null; onSave: (s: Session) => string | null; onCancel: () => void }) {
+function EntryForm({ today, sessions, subject, editing, prefill, onDiscardTimer, onSave, onCancel }: { today: string; sessions: Session[]; subject: string; editing: Session | null; prefill: { minutes: number; subject: string } | null; onDiscardTimer: () => void; onSave: (s: Session) => string | null; onCancel: () => void }) {
   const [date, setDate] = useState(editing?.date ?? today);
   const [minutes, setMinutes] = useState(editing ? String(editing.minutes) : prefill ? String(prefill.minutes) : "");
   const [confidence, setConfidence] = useState(editing?.confidence ?? 0);
   const [notes, setNotes] = useState(editing?.notes ?? "");
   const [errors, setErrors] = useState<EntryErrors>({});
-  const locked = prefill !== null;
-  const values = timerEntryValues(subject, minutes, prefill);
+  const [pending, setPending] = useState<Session | null>(null);
+  const timerPrefill = editing ? null : prefill;
+  const locked = timerPrefill !== null;
+  const values = timerEntryValues(subject, minutes, timerPrefill);
 
-  const fiveAllowed = canRateFive(Number(values.minutes), values.subject, sessions, editing?.id);
-  useEffect(() => { if (!fiveAllowed && confidence === 5) setConfidence(4); }, [fiveAllowed, confidence]);
-
+  const persist = (entry: Session) => {
+    // Revalidate the captured submission; confirmation never bypasses normal limits.
+    const errs = validateEntry({ ...entry, minutes: String(entry.minutes) }, today, sessions, editing?.id);
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    const saveError = onSave(entry);
+    if (saveError) { setErrors({ minutes: saveError }); return; }
+    if (!editing) { setMinutes(""); setConfidence(0); setNotes(""); }
+  };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateEntry({ date, subject: values.subject, minutes: values.minutes, confidence, notes }, today, sessions, editing?.id);
     setErrors(errs);
     if (Object.keys(errs).length) return;
-    const saveError = onSave({ id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: normalizeSubject(values.subject), minutes: Number(values.minutes), confidence, notes: notes.trim() });
-    if (saveError) { setErrors({ minutes: saveError }); return; }
-    if (!editing) { setMinutes(""); setConfidence(0); setNotes(""); }
+    const entry = { id: editing?.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, subject: normalizeSubject(values.subject), minutes: Number(values.minutes), confidence, notes: notes.trim() };
+    if (needsConfidenceConfirmation(entry.minutes, entry.confidence)) { setPending(entry); return; }
+    persist(entry);
   };
   const err = (k: keyof EntryErrors) => errors[k] && <p className="mt-1 text-xs text-destructive">{errors[k]}</p>;
 
@@ -315,18 +324,17 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
         <div className="min-w-0"><p className="lbl">Subject</p>{subject.trim() ? <SubjectBadge subject={normalizeSubject(subject)} /> : <p className="text-sm text-muted-foreground">No subject selected</p>}{err("subject")}</div>
         <div>
           <label htmlFor="f-min" className="lbl">Minutes studied</label>
-          <input id="f-min" type="text" inputMode="numeric" maxLength={16} value={values.minutes} readOnly={locked} onChange={(e) => { if (locked) return; const next = e.target.value; setMinutes(next); const minutesError = validateEntry({ date, subject: values.subject, minutes: next, confidence, notes }, today, sessions, editing?.id).minutes; setErrors((previous) => { const { minutes: old, ...rest } = previous; return minutesError ? { ...rest, minutes: minutesError } : rest; }); }} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
-          {locked && <p className="mt-2 flex items-center gap-2 text-xs text-primary"><LockKeyhole className="h-4 w-4" />Locked from Focus Timer: {prefill.minutes} min</p>}
+          <input id="f-min" type="text" inputMode="numeric" maxLength={16} value={values.minutes} disabled={locked} readOnly={locked} onChange={(e) => { if (locked) return; const next = e.target.value; setMinutes(next); const minutesError = validateEntry({ date, subject: values.subject, minutes: next, confidence, notes }, today, sessions, editing?.id).minutes; setErrors((previous) => { const { minutes: old, ...rest } = previous; return minutesError ? { ...rest, minutes: minutesError } : rest; }); }} placeholder="e.g. 45" className="field w-full" aria-invalid={!!errors.minutes} />
+          {timerPrefill && <><p className="mt-2 flex items-center gap-2 text-xs text-primary"><LockKeyhole className="h-4 w-4" />Locked from Focus Timer ({timerPrefill.minutes} min)</p><Button type="button" variant="ghost" className="mt-2 h-auto min-h-11 w-full whitespace-normal text-xs" onClick={onDiscardTimer}>Discard timer &amp; log manually</Button></>}
           {err("minutes")}
         </div>
         <div>
           <span className="lbl" id="conf-lbl">Confidence</span>
           <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-labelledby="conf-lbl">
             {[1, 2, 3, 4, 5].map((n) => (
-              <Button variant="ghost" type="button" key={n} role="radio" disabled={n === 5 && !fiveAllowed} aria-checked={confidence === n} onClick={() => setConfidence(n)} className={`rounded-lg border py-2 text-sm font-semibold transition ${confidence === n ? "border-orange bg-orange text-background" : "border-border bg-secondary text-muted-foreground hover:border-orange/50"}`}>{n}</Button>
+              <Button variant="ghost" type="button" key={n} role="radio" aria-checked={confidence === n} onClick={() => setConfidence(n)} className={`rounded-lg border py-2 text-sm font-semibold transition ${confidence === n ? "border-orange bg-orange text-background" : "border-border bg-secondary text-muted-foreground hover:border-orange/50"}`}>{n}</Button>
             ))}
           </div>
-          {!fiveAllowed && <p role="status" className="mt-2 text-xs text-orange">{CONFIDENCE_ADVICE}</p>}
           {err("confidence")}
         </div>
         <div>
@@ -336,6 +344,7 @@ function EntryForm({ today, sessions, subject, editing, prefill, onSave, onCance
         </div>
         <Button variant="ghost" type="submit" className="btn-primary h-11 w-full py-2.5">{editing ? "Save changes" : "Add session"}</Button>
       </form>
+      <ConfidenceConfirmation minutes={pending?.minutes ?? null} onClose={() => setPending(null)} onLower={() => { setPending(null); setConfidence(4); }} onConfirm={() => { const entry = pending; setPending(null); if (entry) persist(entry); }} />
     </Card>
   );
 }
