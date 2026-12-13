@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  SUBJECTS, addDays, buildAlerts, inLast7, sampleSessions, subjectStats, toISO, validateEntry, weakestSubject,
+  SUBJECTS, addDays, buildAlerts, inLast7, sampleSessions, subjectStrength, toISO, validateEntry,
   saveSession, timerEntryValues, restoreSessions, restoreExam, studyStreak, normalizeSubject, validDurationText, validGoalText, weeklyGoalWarning, dailyGoalAdvice, needsConfidenceConfirmation, TIMER_ADVICE, type EntryErrors, type Session, type Exam,
 } from "@/lib/study";
 
@@ -14,7 +14,7 @@ import { CelebrationModal, type Celebration } from "@/components/CelebrationModa
 import { SubjectBadge } from "@/components/SubjectBadge";
 import { Button } from "@/components/ui/button";
 import { crossedGoalMilestones, MILESTONES_KEY, restoreMilestoneIds, type GoalProgressSnapshot } from "@/lib/milestones";
-import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, LockKeyhole, Flame, ChartNoAxesColumn } from "lucide-react";
+import { BookOpen, Clock3, LayoutDashboard, List, Plus, Play, Pause, RotateCcw, Trash2, FlaskConical, Pencil, LockKeyhole, Flame, ChartNoAxesColumn, CircleCheck } from "lucide-react";
 
 const KEY = "studysprint.sessions.v1";
 const GOAL_KEY = "studysprint.goal.v1";
@@ -192,7 +192,7 @@ export function StudyApp() {
   );
 }
 
-function Card({ title, children, right, id, accent = "cyan" }: { title: string; children: React.ReactNode; right?: React.ReactNode; id?: string; accent?: "cyan" | "emerald" | "amber" }) {
+function Card({ title, children, right, id, accent = "cyan" }: { title: string; children: React.ReactNode; right?: React.ReactNode; id?: string; accent?: "cyan" | "emerald" | "amber" | "destructive" }) {
   return (
     <section id={id} className="glass-card min-w-0 p-4 sm:p-5" data-accent={accent}>
       <div className="mb-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
@@ -237,8 +237,8 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
   const week = sessions.filter((s) => inLast7(s.date, today));
   const weekMin = week.reduce((a, s) => a + s.minutes, 0);
   const pct = goal !== null && goal > 0 ? Math.min(100, (weekMin / (goal * 60)) * 100) : 0;
-  const weak = weakestSubject(sessions);
-  const weakStat = weak ? subjectStats(sessions).length : 0;
+  const strength = subjectStrength(sessions);
+  const weak = strength.subject;
   const dayMin = sessions.filter((s) => s.date === today).reduce((total, s) => total + s.minutes, 0);
   const dailyPct = dailyGoal === null ? 0 : Math.min(100, dayMin / (dailyGoal * 60) * 100);
 
@@ -264,17 +264,18 @@ function Dashboard({ sessions, goal, setGoal, dailyGoal, setDailyGoal, today, ex
         {dailyGoalAdvice(dailyGoal) && <p role="status" className="mt-3 text-sm text-orange">{dailyGoalAdvice(dailyGoal)}</p>}
       </Card>
       <ExamCountdown exam={exam} today={today} onChange={setExam} />
-      <Card title="Weakest subject" accent="amber">
+      <Card title={strength.state === "weak" ? "Weakest Subject" : strength.state === "revision" ? "Needs Revision" : "Subject Strength"} accent={strength.state === "weak" ? "destructive" : strength.state === "revision" ? "amber" : "emerald"}>
         {weak ? (
           <>
+            <p className={`mb-3 w-fit rounded-full border px-3 py-1 text-xs font-semibold ${strength.state === "weak" ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-amber/30 bg-amber/10 text-amber"}`}>{strength.state === "weak" ? "Weak — Do better!" : "Average — Make a revision"}</p>
             <SubjectBadge subject={weak.subject} className="px-3 py-1.5 text-sm" />
             <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
               <div className="border-l border-border pl-3"><p className="text-xs text-muted-foreground">Avg confidence</p><p className="font-semibold">{weak.avgConfidence.toFixed(1)} / 5</p></div>
               <div className="border-l border-border pl-3"><p className="text-xs text-muted-foreground">Total time</p><p className="font-semibold">{fmtH(weak.minutes)}</p></div>
             </div>
-            <p className="mt-3 text-xs text-muted-foreground">Based on confidence and time across {weakStat} subjects.</p>
+            <p className="mt-3 text-xs text-muted-foreground">Based on average confidence, with time as a tie-breaker, across {strength.count} {strength.count === 1 ? "subject" : "subjects"}.</p>
           </>
-        ) : <p className="text-sm text-muted-foreground">Log a session to see insights.</p>}
+        ) : strength.state === "strong" ? <p className="flex items-start gap-2 text-sm"><CircleCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald" /><span>No weak subjects right now — You're doing great!</span></p> : <p className="text-sm text-muted-foreground">Log study sessions to check subject strength</p>}
       </Card>
 
 

@@ -32,6 +32,7 @@ use the editor.
 ## StudySprint
 - All data lives in browser localStorage (keys studysprint.*); no backend or sign-in, per the user's brief.
 - Study rules (validation, weakest subject, alerts) live in src/lib/study.ts with tests in src/test/study.test.ts; keep UI free of rule logic.
+- Use subjectStrength for confidence-first ranking and card states; weakestSubject delegates to it so high-confidence subjects cannot be returned as weak on another path.
 - Keep tab panels mounted under one StudyApp state owner so timers, drafts, edits, and localStorage stay synchronized across views.
 - Keep the short-session confidence confirmation predicate in study.ts and its accessible dialog in ConfidenceConfirmation; confirm valid submissions before saving so ratings remain user-controlled.
 - Validate numeric text and persisted records with shared Zod-backed study helpers, and canonicalize subject identity before aggregation so every entry path shares limits and charts cannot split casing variants.

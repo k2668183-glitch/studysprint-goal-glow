@@ -31,3 +31,7 @@
 - [x] Replace confidence hard locks with short-session Yes/No confirmation in add and edit forms.
 - [x] Disable initial timer subject/minute inputs, preserve exact submit values, and keep saved-session edits unrestricted.
 - [x] Verify confirmation branches, timer handoffs, saved edits, persistence, and mobile/desktop layouts.
+
+## Subject strength
+- [ ] Apply confidence-first thresholds and singular/plural wording.
+- [ ] Verify ranking boundaries, live changes, persistence, and mobile/desktop layouts.

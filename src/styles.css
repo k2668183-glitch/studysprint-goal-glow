@@ -217,6 +217,7 @@
   }
   .glass-card[data-accent="emerald"] { --card-accent: var(--emerald); }
   .glass-card[data-accent="amber"] { --card-accent: var(--amber); }
+  .glass-card[data-accent="destructive"] { --card-accent: var(--destructive); }
   .glass-card[data-accent="cyan"] { --card-accent: var(--cyan); }
 
   .subject-badge { @apply inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold leading-5; }

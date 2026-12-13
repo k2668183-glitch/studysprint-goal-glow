@@ -159,9 +159,9 @@ export function minutesBySubject(sessions: Session[]): { subject: string; minute
   return [...map.entries()].map(([subject, minutes]) => ({ subject, minutes })).sort((a, b) => b.minutes - a.minutes);
 }
 
-export interface SubjectStat { subject: string; minutes: number; avgConfidence: number; score: number; lastDate: string }
+export interface SubjectStat { subject: string; minutes: number; avgConfidence: number; lastDate: string }
 
-/** Weakness score (lower = weaker): 60% average confidence, 40% share of study time vs the most-studied subject. */
+/** Confidence is an arithmetic average across sessions, not weighted by time. */
 export function subjectStats(sessions: Session[]): SubjectStat[] {
   const groups = new Map<string, Session[]>();
   for (const s of sessions) { const subject = normalizeSubject(s.subject); groups.set(subject, [...(groups.get(subject) ?? []), s]); }
@@ -171,14 +171,19 @@ export function subjectStats(sessions: Session[]): SubjectStat[] {
     avgConfidence: list.reduce((a, s) => a + s.confidence, 0) / list.length,
     lastDate: list.reduce((a, s) => (s.date > a ? s.date : a), ""),
   }));
-  const maxMin = Math.max(1, ...raw.map((r) => r.minutes));
-  return raw.map((r) => ({ ...r, score: 0.6 * (r.avgConfidence / 5) + 0.4 * Math.min(1, r.minutes / maxMin) }));
+  return raw;
+}
+
+export function subjectStrength(sessions: Session[]): { state: "empty" | "weak" | "revision" | "strong"; subject: SubjectStat | null; count: number } {
+  const stats = subjectStats(sessions);
+  if (!stats.length) return { state: "empty", subject: null, count: 0 };
+  const lowest = stats.reduce((a, b) => (b.avgConfidence < a.avgConfidence || (b.avgConfidence === a.avgConfidence && b.minutes < a.minutes) ? b : a));
+  if (lowest.avgConfidence >= 4) return { state: "strong", subject: null, count: stats.length };
+  return { state: lowest.avgConfidence <= 2.5 ? "weak" : "revision", subject: lowest, count: stats.length };
 }
 
 export function weakestSubject(sessions: Session[]): SubjectStat | null {
-  const stats = subjectStats(sessions);
-  if (!stats.length) return null;
-  return stats.reduce((a, b) => (b.score < a.score ? b : a));
+  return subjectStrength(sessions).subject;
 }
 
 export interface Alert { id: string; kind: "inactive" | "goal" | "consistency" | "success"; title: string; body: string }

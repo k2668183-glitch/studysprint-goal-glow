@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { validateEntry, weakestSubject, buildAlerts, restoreSessions, sampleSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, needsConfidenceConfirmation, normalizeSubject, minutesBySubject, subjectStats, validGoalText, validDurationText, validateExam, restoreExam, studyStreak, type Session } from "@/lib/study";
+import { validateEntry, weakestSubject, subjectStrength, buildAlerts, restoreSessions, sampleSessions, validDuration, validGoal, validDailyGoal, weeklyGoalWarning, dailyGoalAdvice, needsConfidenceConfirmation, normalizeSubject, minutesBySubject, subjectStats, validGoalText, validDurationText, validateExam, restoreExam, studyStreak, type Session } from "@/lib/study";
 
 const today = "2026-12-07";
 const base = { date: today, subject: "Physics", minutes: "30", confidence: 3, notes: "" };
@@ -19,10 +19,37 @@ describe("validation", () => {
   it("accepts a valid entry", () => expect(validateEntry(base, today)).toEqual({}));
 });
 
-describe("weakest subject", () => {
-  it("high confidence with very few minutes can still be weakest", () => {
+describe("subject strength", () => {
+  it("ranks lowest confidence before study minutes", () => {
     const w = weakestSubject([s({ subject: "Math", minutes: 300, confidence: 3 }), s({ subject: "Physics", minutes: 10, confidence: 5 })]);
-    expect(w?.subject).toBe("Physics");
+    expect(w?.subject).toBe("Math");
+  });
+  it("uses lowest total minutes only when average confidence ties", () => {
+    const rows = [s({ subject: "Math", minutes: 300, confidence: 3 }), s({ subject: "Physics", minutes: 10, confidence: 3 })];
+    expect(weakestSubject(rows)?.subject).toBe("Physics");
+    expect(weakestSubject([...rows].reverse())?.subject).toBe("Physics");
+  });
+  it("averages normalized subject sessions without weighting confidence by minutes", () => {
+    const result = subjectStrength([s({ subject: " physics ", confidence: 2, minutes: 300 }), s({ subject: "PHYSICS", confidence: 3, minutes: 10 })]);
+    expect(result).toMatchObject({ state: "weak", count: 1, subject: { subject: "Physics", avgConfidence: 2.5, minutes: 310 } });
+  });
+  it("classifies the exact confidence boundaries", () => {
+    for (const [ratings, state] of [[[1, 2], "weak"], [[2, 3], "weak"], [[2, 3, 3], "revision"], [[3], "revision"], [[3, 4, 4], "revision"], [[3, 5], "strong"], [[4], "strong"], [[5], "strong"]] as const) {
+      expect(subjectStrength(ratings.map((confidence) => s({ confidence }))).state).toBe(state);
+    }
+  });
+  it("never returns a weak subject when all averages are at least four, even with little time", () => {
+    const rows = [s({ subject: "Math", minutes: 300, confidence: 4 }), s({ subject: "Physics", minutes: 1, confidence: 5 })];
+    expect(subjectStrength(rows)).toEqual({ state: "strong", subject: null, count: 2 });
+    expect(weakestSubject(rows)).toBeNull();
+  });
+  it("distinguishes empty data from strong subjects and recalculates on changes", () => {
+    expect(subjectStrength([])).toEqual({ state: "empty", subject: null, count: 0 });
+    const rows = [s({ subject: "Math", confidence: 2 }), s({ subject: "Physics", confidence: 4 })];
+    expect(subjectStrength(rows).state).toBe("weak");
+    expect(subjectStrength(rows.map((row) => ({ ...row, confidence: 4 }))).state).toBe("strong");
+    expect(subjectStrength(rows.slice(1)).state).toBe("strong");
+    expect(weakestSubject([])).toBeNull();
   });
 });
 
