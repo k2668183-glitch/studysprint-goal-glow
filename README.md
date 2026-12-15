@@ -49,4 +49,11 @@
   - **Lucide React:** Open-source icon library.
   - **Recharts:** Interactive bar and donut data visualizations.
   - **Browser `localStorage` API:** Client-side data persistence without external servers or authentication.
-  - 
+  ---
+
+## Screenshots
+
+| Dashboard & Smart Alerts | Progress Charts |
+| :---: | :---: |
+| ![Dashboard](dashboard.jpg) | ![Progress](progress.jpg) |
+
